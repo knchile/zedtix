@@ -21,11 +21,21 @@ CREATE TABLE IF NOT EXISTS events (
   city         text NOT NULL,
   starts_at    timestamptz NOT NULL,
   image_url    text,
-  status       text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+  status       text NOT NULL DEFAULT 'draft',                -- draft | pending | published | rejected
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS events_status_starts_idx ON events (status, starts_at);
 CREATE INDEX IF NOT EXISTS events_organiser_idx ON events (organiser_id);
+
+-- Event approval. New organisers' events wait in 'pending' until an admin approves them.
+-- An approved organiser (users.approved_at set) can publish later events directly.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS approved_at timestamptz;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS submitted_at timestamptz;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS review_note text;
+ALTER TABLE events DROP CONSTRAINT IF EXISTS events_status_check;
+ALTER TABLE events ADD CONSTRAINT events_status_check CHECK (status IN ('draft', 'pending', 'published', 'rejected'));
+CREATE INDEX IF NOT EXISTS events_pending_idx ON events (submitted_at) WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS ticket_types (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -5,11 +5,12 @@ import { requireUser } from "@/lib/auth";
 import { q } from "@/lib/db";
 import { displayPhone, eventDate, kwacha } from "@/lib/format";
 import { site } from "@/lib/config";
+import { statusMeta } from "@/lib/event-status";
 import { addTickets, setPublished } from "../actions";
 
 export const metadata: Metadata = { title: "Event sales", robots: { index: false } };
 
-type Ev = { id: string; organiser_id: string; title: string; slug: string; status: string; starts_at: string; venue: string; city: string };
+type Ev = { id: string; organiser_id: string; title: string; slug: string; status: string; starts_at: string; venue: string; city: string; review_note: string | null };
 type TT = { id: string; name: string; price: number; quantity: number; sold: number; checked_in: number };
 type O = { reference: string; buyer_name: string; buyer_phone: string; subtotal: number; status: string; created_at: string; qty: number };
 
@@ -17,7 +18,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
   const user = await requireUser();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city FROM events WHERE id = ${id}`)[0];
+  const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city, review_note FROM events WHERE id = ${id}`)[0];
   if (!ev || (ev.organiser_id !== user.id && !user.isAdmin)) notFound();
 
   const [types, orders] = await Promise.all([
@@ -39,6 +40,16 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
   const revenue = orders.filter((o) => o.status === "paid").reduce((a, o) => a + o.subtotal, 0);
   const publicUrl = `${site.url}/events/${ev.slug}`;
   const live = ev.status === "published";
+  const inReview = ev.status === "pending";
+  const rejected = ev.status === "rejected";
+  // Approved organisers publish directly, except an event an admin turned away, which is always re-reviewed.
+  const goesLive = user.isAdmin || (user.trusted && !rejected);
+  const action = live
+    ? { publish: "0", label: "Stop sales", style: "btn-ghost" }
+    : inReview
+      ? { publish: "0", label: "Withdraw from review", style: "btn-ghost" }
+      : { publish: "1", label: goesLive ? "Put on sale" : rejected ? "Resubmit for review" : "Submit for review", style: "btn-primary" };
+  const support = `https://wa.me/${site.supportWhatsApp}?text=${encodeURIComponent(`Hi ZedTix, about my event "${ev.title}"`)}`;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
@@ -50,17 +61,33 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
         </div>
         <form action={setPublished}>
           <input type="hidden" name="eventId" value={ev.id} />
-          <input type="hidden" name="publish" value={live ? "0" : "1"} />
-          <button className={live ? "btn-ghost" : "btn-primary"}>{live ? "Stop sales" : "Put on sale"}</button>
+          <input type="hidden" name="publish" value={action.publish} />
+          <button className={action.style}>{action.label}</button>
         </form>
       </div>
+
+      {inReview && (
+        <div role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-bold">ZedTix is reviewing your event</p>
+          <p className="mt-1">It goes on sale as soon as it is approved, usually within 24 hours. We may WhatsApp you to confirm details.{" "}
+            <a className="font-semibold underline" href={support} target="_blank" rel="noopener noreferrer">Questions? Chat with us</a></p>
+        </div>
+      )}
+      {rejected && (
+        <div role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+          <p className="font-bold">This event is not on sale</p>
+          {ev.review_note && <p className="mt-1 whitespace-pre-line">{ev.review_note}</p>}
+          <p className="mt-1">Tickets already sold are still valid at the door. Fix what&apos;s needed and resubmit, or{" "}
+            <a className="font-semibold underline" href={support} target="_blank" rel="noopener noreferrer">chat with us</a>.</p>
+        </div>
+      )}
 
       <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           ["Tickets sold", `${sold} / ${capacity}`],
           ["Ticket revenue", kwacha(revenue)],
           ["Checked in", String(checkedIn)],
-          ["Status", live ? "On sale" : "Draft"],
+          ["Status", statusMeta(ev.status).label],
         ].map(([k, v]) => (
           <div key={k} className="card p-4">
             <dt className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{k}</dt>
@@ -71,13 +98,18 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
 
       <section className="card mt-6 p-5">
         <h2 className="font-black">Share your event</h2>
+        {!live && <p className="mt-1 text-sm text-zinc-600">Your link starts working for buyers once the event is on sale. Until then only you can preview it.</p>}
         <p className="mt-1 break-all font-mono text-sm text-zinc-700">{publicUrl}</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <a className="btn bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-700" target="_blank" rel="noopener noreferrer"
-            href={`https://wa.me/?text=${encodeURIComponent(`Get your tickets for ${ev.title}: ${publicUrl}`)}`}>Share on WhatsApp</a>
-          <a className="btn bg-[#1877f2] px-4 py-2 text-sm text-white" target="_blank" rel="noopener noreferrer"
-            href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(publicUrl)}`}>Share on Facebook</a>
-          <Link className="btn-ghost px-4 py-2 text-sm" href={`/events/${ev.slug}`}>View page</Link>
+          {live && (
+            <>
+              <a className="btn bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-700" target="_blank" rel="noopener noreferrer"
+                href={`https://wa.me/?text=${encodeURIComponent(`Get your tickets for ${ev.title}: ${publicUrl}`)}`}>Share on WhatsApp</a>
+              <a className="btn bg-[#1877f2] px-4 py-2 text-sm text-white" target="_blank" rel="noopener noreferrer"
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(publicUrl)}`}>Share on Facebook</a>
+            </>
+          )}
+          <Link className="btn-ghost px-4 py-2 text-sm" href={`/events/${ev.slug}`}>{live ? "View page" : "Preview page"}</Link>
         </div>
       </section>
 

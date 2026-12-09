@@ -49,10 +49,12 @@ export async function createEvent(_p: EventFormState, form: FormData): Promise<E
   }
 
   const slug = `${slugify(d.title) || "event"}-${randomCode(4).toLowerCase()}`;
+  // Events from organisers we have not approved yet wait for an admin before going on sale.
+  const status = form.get("publish") !== "on" ? "draft" : user.trusted ? "published" : "pending";
   const ev = (await q<{ id: string }>`
-    INSERT INTO events (organiser_id, slug, title, description, venue, city, starts_at, image_url, status)
+    INSERT INTO events (organiser_id, slug, title, description, venue, city, starts_at, image_url, status, submitted_at)
     VALUES (${user.id}, ${slug}, ${d.title}, ${d.description}, ${d.venue}, ${d.city}, ${startsAt.toISOString()},
-            ${d.imageUrl || null}, ${form.get("publish") === "on" ? "published" : "draft"})
+            ${d.imageUrl || null}, ${status}, ${status === "draft" ? null : new Date().toISOString()})
     RETURNING id`)[0];
   for (const [i, t] of tickets.entries()) {
     await q`INSERT INTO ticket_types (event_id, name, price, quantity, sort) VALUES (${ev.id}, ${t.name}, ${t.price}, ${t.quantity}, ${i})`;
@@ -63,23 +65,41 @@ export async function createEvent(_p: EventFormState, form: FormData): Promise<E
 
 async function ownEvent(eventId: string) {
   const user = await requireUser();
-  const ev = (await q<{ id: string; organiser_id: string; slug: string }>`
-    SELECT id, organiser_id, slug FROM events WHERE id = ${eventId}`)[0];
+  if (!/^[0-9a-f-]{36}$/.test(eventId)) redirect("/organiser");
+  const ev = (await q<{ id: string; organiser_id: string; slug: string; status: string }>`
+    SELECT id, organiser_id, slug, status FROM events WHERE id = ${eventId}`)[0];
   if (!ev || (ev.organiser_id !== user.id && !user.isAdmin)) redirect("/organiser");
-  return ev;
+  return { ev, user };
 }
 
+/**
+ * publish=1 puts the event on sale, or sends it for review if the organiser is not approved yet.
+ * An event an admin took down or turned away always goes back to review, even for approved organisers.
+ * publish=0 stops sales or withdraws it from review (back to draft).
+ */
 export async function setPublished(form: FormData) {
-  const ev = await ownEvent(String(form.get("eventId")));
-  const publish = form.get("publish") === "1";
-  await q`UPDATE events SET status = ${publish ? "published" : "draft"} WHERE id = ${ev.id}`;
+  const { ev, user } = await ownEvent(String(form.get("eventId")));
+  if (form.get("publish") === "1") {
+    if (ev.status === "published" || ev.status === "pending") return;
+    const direct = user.isAdmin || (user.trusted && ev.status !== "rejected");
+    if (direct) {
+      await q`UPDATE events SET status = 'published', submitted_at = now(), review_note = NULL WHERE id = ${ev.id}`;
+    } else {
+      await q`UPDATE events SET status = 'pending', submitted_at = now(), review_note = NULL WHERE id = ${ev.id}`;
+    }
+  } else {
+    if (ev.status === "rejected") return; // keep the admin's note visible until they resubmit
+    await q`UPDATE events SET status = 'draft' WHERE id = ${ev.id}`;
+  }
   revalidatePath(`/organiser/events/${ev.id}`);
   revalidatePath(`/events/${ev.slug}`);
+  revalidatePath("/organiser");
+  revalidatePath("/admin");
   revalidatePath("/");
 }
 
 export async function addTickets(form: FormData) {
-  const ev = await ownEvent(String(form.get("eventId")));
+  const { ev } = await ownEvent(String(form.get("eventId")));
   const typeId = String(form.get("ticketTypeId"));
   const extra = Math.round(Number(form.get("extra")));
   if (!(extra >= 1 && extra <= 100000)) return;

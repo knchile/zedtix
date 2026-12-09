@@ -5,7 +5,7 @@ import { createEvent, type EventFormState } from "../actions";
 
 type Row = { key: number };
 
-export function EventForm({ uploads }: { uploads: boolean }) {
+export function EventForm({ uploads, trusted }: { uploads: boolean; trusted: boolean }) {
   const [state, action, pending] = useActionState<EventFormState, FormData>(createEvent, {});
   const [rows, setRows] = useState<Row[]>([{ key: 0 }, { key: 1 }]);
   const [imageUrl, setImageUrl] = useState("");
@@ -142,10 +142,17 @@ export function EventForm({ uploads }: { uploads: boolean }) {
         )}
       </section>
 
-      <label className="flex items-center gap-3 text-base font-semibold">
-        <input type="checkbox" name="publish" defaultChecked className="h-5 w-5 accent-brand-600" />
-        Put tickets on sale now
-      </label>
+      <div>
+        <label className="flex items-center gap-3 text-base font-semibold">
+          <input type="checkbox" name="publish" defaultChecked className="h-5 w-5 accent-brand-600" />
+          {trusted ? "Put tickets on sale now" : "Send for review and put on sale once approved"}
+        </label>
+        {!trusted && (
+          <p className="mt-1.5 pl-8 text-sm text-zinc-600">
+            To keep buyers safe, ZedTix checks every new organiser&apos;s first event, usually within 24 hours. After that your events go live straight away.
+          </p>
+        )}
+      </div>
 
       {state.error && <p role="alert" className="alert-error">{state.error}</p>}
       <button className="btn-primary w-full" disabled={pending || uploading}>

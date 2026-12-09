@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { q } from "@/lib/db";
+import { currentUser } from "@/lib/auth";
+import { statusMeta } from "@/lib/event-status";
 import { eventDate } from "@/lib/format";
 import { FEE_PERCENT } from "@/lib/config";
 import { BuyForm, type TicketOption } from "./buy-form";
@@ -15,13 +17,21 @@ type Ev = {
   city: string;
   starts_at: string;
   image_url: string | null;
+  status: string;
+  organiser_id: string;
 };
 
-async function load(slug: string) {
+/** Published events are public. Anything else is visible only to its organiser and admins, as a preview. */
+async function load(slug: string, allowPreview = false) {
   const ev = (await q<Ev>`
-    SELECT id, slug, title, description, venue, city, starts_at, image_url
-    FROM events WHERE slug = ${slug} AND status = 'published'`)[0];
+    SELECT id, slug, title, description, venue, city, starts_at, image_url, status, organiser_id
+    FROM events WHERE slug = ${slug}`)[0];
   if (!ev) return null;
+  if (ev.status !== "published") {
+    if (!allowPreview) return null;
+    const user = await currentUser();
+    if (!user || (user.id !== ev.organiser_id && !user.isAdmin)) return null;
+  }
   const tickets = await q<TicketOption>`
     SELECT id, name, price, GREATEST(0, quantity - reserved)::int AS available
     FROM ticket_types WHERE event_id = ${ev.id} ORDER BY sort, price`;
@@ -45,9 +55,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function EventPage({ params }: { params: Promise<{ slug: string }> }) {
   await connection();
   const { slug } = await params;
-  const data = await load(slug);
+  const data = await load(slug, true);
   if (!data) notFound();
   const { ev, tickets } = data;
+  const preview = ev.status !== "published";
   const past = new Date(ev.starts_at).getTime() < Date.now() - 6 * 3600 * 1000;
 
   const jsonLd = {
@@ -69,7 +80,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:py-12">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      {preview ? (
+        <div role="status" className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <strong>Preview ({statusMeta(ev.status).label}).</strong> Only the organiser and ZedTix can see this page. Buyers can&apos;t see it or buy tickets yet.
+        </div>
+      ) : (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      )}
       <div className="grid gap-8 lg:grid-cols-[1.4fr_1fr]">
         <div>
           <div className="overflow-hidden rounded-2xl bg-gradient-to-br from-brand-600 to-night-900">
@@ -95,7 +112,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
         <aside className="lg:sticky lg:top-24 lg:self-start">
           <div className="card p-5 sm:p-6">
             <h2 className="text-xl font-black">Get tickets</h2>
-            {past ? (
+            {preview ? (
+              <p className="mt-3 text-zinc-600">Tickets go on sale once this event is approved and published.</p>
+            ) : past ? (
               <p className="mt-3 text-zinc-600">This event has ended.</p>
             ) : tickets.length === 0 ? (
               <p className="mt-3 text-zinc-600">Tickets are not on sale yet.</p>

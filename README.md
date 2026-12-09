@@ -6,7 +6,7 @@ A Ntangi Technologies platform.
 **Stack:** Next.js 16 (App Router) · Neon Postgres · Lipila collections API · Vercel (hosting + Blob for posters).
 
 ## How it works
-1. Organiser registers, creates an event with ticket types, publishes it.
+1. Organiser registers, creates an event with ticket types, publishes it. A new organiser's event goes to **In review** first: an admin approves or rejects it in `/admin`, and it only appears on the site once approved. "Approve and trust organiser" lets that organiser publish later events directly. Admins can take any live event down with a reason the organiser sees; tickets already sold stay valid.
 2. Buyer picks tickets, enters a mobile money number. Tickets are held for 15 minutes and a Lipila collection is started.
 3. The order page polls `/api/orders/[ref]`, which confirms status with Lipila's check-status API. Lipila's callback hits `/api/lipila/callback`, which does the same check. A callback body is never trusted on its own.
 4. On success the order is marked paid and one ticket per seat is issued. Each QR encodes `https://zedtix.com/t/CODE`.

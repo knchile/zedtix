@@ -3,6 +3,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { q } from "@/lib/db";
 import { eventDate, kwacha } from "@/lib/format";
+import { StatusBadge } from "@/lib/event-status";
 import { logout } from "./actions";
 
 export const metadata: Metadata = { title: "My events", robots: { index: false } };
@@ -56,12 +57,10 @@ export default async function Dashboard() {
                 <div className="flex items-center gap-5 text-sm">
                   <span><strong>{e.sold}</strong>/{e.capacity} sold</span>
                   <span className="font-bold">{kwacha(e.revenue)}</span>
-                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${e.status === "published" ? "bg-green-100 text-green-800" : "bg-zinc-100 text-zinc-700"}`}>
-                    {e.status === "published" ? "On sale" : "Draft"}
-                  </span>
+                  <StatusBadge status={e.status} />
                 </div>
               </Link>
-              {e.status === "published" && (
+              {(e.status === "published" || e.sold > 0) && (
                 <Link href={`/organiser/events/${e.id}/scan`} className="btn-primary w-full shrink-0 sm:w-auto">
                   <ScanIcon /> Admit guests
                 </Link>
