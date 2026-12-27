@@ -8,15 +8,20 @@ if (!url) process.exit(0);
 
 const sql = neon(url);
 const slug = "ntangi-tech-test-night";
+const RELIST_AT = "2027-01-31T18:00:00+02:00";
 try {
   const [user] = await sql`SELECT id FROM users WHERE email = ${owner}`;
   if (!user) {
     console.log(`[seed] ${owner} has not registered yet, skipping test event.`);
     process.exit(0);
   }
-  const [exists] = await sql`SELECT id FROM events WHERE slug = ${slug}`;
+  const [exists] = await sql`SELECT id, starts_at FROM events WHERE slug = ${slug}`;
   if (exists) {
-    console.log("[seed] Test event already exists.");
+    // Relist the test event when its date has passed, so the owner can test a live purchase.
+    const moved = await sql`
+      UPDATE events SET starts_at = ${RELIST_AT}, status = 'published'
+      WHERE id = ${exists.id} AND starts_at < now() RETURNING id`;
+    console.log(moved.length ? `[seed] Test event relisted for ${RELIST_AT}.` : "[seed] Test event already exists.");
     process.exit(0);
   }
   const [ev] = await sql`
