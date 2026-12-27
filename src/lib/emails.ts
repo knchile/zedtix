@@ -21,7 +21,7 @@ function button(href: string, label: string) {
 }
 
 /** Shared ZedTix email frame: dark green header, flag stripe, white card, footer. */
-function layout(opts: { preheader: string; body: string }) {
+function layout(opts: { preheader: string; body: string; bannerCid?: string | null; bannerAlt?: string }) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>ZedTix</title></head>
 <body style="margin:0;padding:0;background:#f4f6f4;">
 <span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;">${esc(opts.preheader)}</span>
@@ -30,6 +30,7 @@ function layout(opts: { preheader: string; body: string }) {
 <tr><td style="background:#0b3b24;border-radius:12px 12px 0 0;padding:22px 28px;">
 <img src="${site.url}/brand/zedtix-logo-white.png" width="140" alt="ZedTix" style="display:block;border:0;height:auto;width:140px;color:#ffffff;${FONT}font-size:24px;font-weight:bold;">
 </td></tr>
+${opts.bannerCid ? `<tr><td style="background:#0b3b24;font-size:0;line-height:0;"><img src="cid:${esc(opts.bannerCid)}" width="560" alt="${esc(opts.bannerAlt ?? "")}" style="display:block;border:0;width:100%;max-width:560px;height:auto;"></td></tr>` : ""}
 <tr><td style="font-size:0;line-height:0;height:6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td width="33%" style="background:#de2010;height:6px;font-size:0;line-height:0;">&nbsp;</td><td width="34%" style="background:#0a0d0b;height:6px;font-size:0;line-height:0;">&nbsp;</td><td width="33%" style="background:#ef7d00;height:6px;font-size:0;line-height:0;">&nbsp;</td>
 </tr></table></td></tr>
@@ -54,7 +55,7 @@ export type EmailOrder = {
 };
 export type EmailTicket = { code: string; type: string; cid: string };
 
-export function ticketEmail(order: EmailOrder, tickets: EmailTicket[]) {
+export function ticketEmail(order: EmailOrder, tickets: EmailTicket[], opts: { bannerCid?: string | null } = {}) {
   const first = order.buyer_name.trim().split(/\s+/)[0] || "there";
   const url = `${site.url}/orders/${order.reference}`;
   const when = eventDate(order.starts_at);
@@ -95,7 +96,11 @@ View them online: ${url}
 Order ${order.reference}
 ZedTix, zedtix.com`;
 
-  return { subject, html: layout({ preheader: `${order.title}, ${when}. Show the QR code at the door.`, body }), text };
+  return {
+    subject,
+    html: layout({ preheader: `${order.title}, ${when}. Show the QR code at the door.`, body, bannerCid: opts.bannerCid, bannerAlt: order.title }),
+    text,
+  };
 }
 
 export function passwordResetEmail(name: string, link: string) {

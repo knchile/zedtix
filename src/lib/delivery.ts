@@ -4,6 +4,7 @@ import { q } from "./db";
 import { ticketEmail } from "./emails";
 import { emailConfigured, sendEmail } from "./mailer";
 import { buildTicketsPdf } from "./ticket-pdf";
+import { posterBanner } from "./poster";
 import { site } from "./config";
 
 export const MAX_EMAIL_ATTEMPTS = 5;
@@ -19,11 +20,12 @@ type OrderRow = {
   venue: string;
   city: string;
   starts_at: string;
+  image_url: string | null;
 };
 
 export async function loadOrderTickets(reference: string) {
   const order = (await q<OrderRow>`
-    SELECT o.id, o.reference, o.buyer_name, o.buyer_email, o.total, o.status, e.title, e.venue, e.city, e.starts_at
+    SELECT o.id, o.reference, o.buyer_name, o.buyer_email, o.total, o.status, e.title, e.venue, e.city, e.starts_at, e.image_url
     FROM orders o JOIN events e ON e.id = o.event_id WHERE o.reference = ${reference}`)[0];
   if (!order) return null;
   const tickets = await q<{ code: string; type: string }>`
@@ -70,8 +72,10 @@ export async function sendTicketEmail(reference: string, opts: { force?: boolean
         cid: t.cid,
       }))
     );
-    const pdf = await buildTicketsPdf(order, tickets);
-    const mail = ticketEmail(order, withCid);
+    const banner = await posterBanner(order.image_url);
+    const pdf = await buildTicketsPdf(order, tickets, { banner });
+    const mail = ticketEmail(order, withCid, { bannerCid: banner ? "banner@zedtix" : null });
+    if (banner) qrImages.unshift({ filename: "event.jpg", content: banner, contentType: "image/jpeg", cid: "banner@zedtix" });
 
     await sendEmail({
       to: order.buyer_email!,

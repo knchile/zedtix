@@ -6,18 +6,20 @@ import { q } from "@/lib/db";
 import { displayPhone, eventDate, kwacha } from "@/lib/format";
 import { site } from "@/lib/config";
 import { addTickets, resendTicketEmail, setPublished } from "../actions";
+import { PosterForm } from "./poster-form";
 
 export const metadata: Metadata = { title: "Event sales", robots: { index: false } };
 
-type Ev = { id: string; organiser_id: string; title: string; slug: string; status: string; starts_at: string; venue: string; city: string };
+type Ev = { id: string; organiser_id: string; title: string; slug: string; status: string; starts_at: string; venue: string; city: string; image_url: string | null };
 type TT = { id: string; name: string; price: number; quantity: number; sold: number; checked_in: number };
 type O = { reference: string; buyer_name: string; buyer_phone: string; buyer_email: string | null; subtotal: number; status: string; created_at: string; qty: number; emailed: string | null; email_error: string | null };
 
-export default async function EventAdmin({ params }: { params: Promise<{ id: string }> }) {
+export default async function EventAdmin({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ poster?: string }> }) {
   const user = await requireUser();
   const { id } = await params;
+  const posterRequired = (await searchParams).poster === "required";
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city FROM events WHERE id = ${id}`)[0];
+  const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city, image_url FROM events WHERE id = ${id}`)[0];
   if (!ev || (ev.organiser_id !== user.id && !user.isAdmin)) notFound();
 
   const [types, orders] = await Promise.all([
@@ -69,6 +71,8 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
           </div>
         ))}
       </dl>
+
+      <PosterForm eventId={ev.id} uploads={!!process.env.BLOB_READ_WRITE_TOKEN} current={ev.image_url} required={posterRequired} />
 
       <section className="card mt-6 p-5">
         <h2 className="font-black">Share your event</h2>
