@@ -14,7 +14,7 @@ function key() {
   return new TextEncoder().encode(s);
 }
 
-export type User = { id: string; name: string; email: string; phone: string; isAdmin: boolean };
+export type User = { id: string; name: string; email: string; phone: string; isAdmin: boolean; emailVerified: boolean };
 
 export async function startSession(userId: string) {
   const token = await new SignJWT({ sub: userId })
@@ -44,18 +44,25 @@ export async function currentUser(): Promise<User | null> {
   try {
     const { payload } = await jwtVerify(token, key());
     if (!payload.sub) return null;
-    const rows = await q<{ id: string; name: string; email: string; phone: string }>`
-      SELECT id, name, email, phone FROM users WHERE id = ${payload.sub}`;
+    const rows = await q<{ id: string; name: string; email: string; phone: string; email_verified_at: string | null }>`
+      SELECT id, name, email, phone, email_verified_at FROM users WHERE id = ${payload.sub}`;
     const u = rows[0];
     if (!u) return null;
-    return { ...u, isAdmin: adminEmails().includes(u.email.toLowerCase()) };
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      phone: u.phone,
+      emailVerified: !!u.email_verified_at,
+      isAdmin: adminEmails().includes(u.email.toLowerCase()),
+    };
   } catch {
     return null;
   }
 }
 
-export async function requireUser(): Promise<User> {
+export async function requireUser(loginPath = "/organiser/login"): Promise<User> {
   const u = await currentUser();
-  if (!u) redirect("/organiser/login");
+  if (!u) redirect(loginPath);
   return u;
 }

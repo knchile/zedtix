@@ -91,3 +91,17 @@ export async function gateLookup(form: FormData) {
   const code = String(form.get("code") || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   if (code) redirect(`/t/${code}`);
 }
+
+/** Organiser (or admin) re-sends a buyer's ticket email. */
+export async function resendTicketEmail(form: FormData) {
+  const user = await requireUser();
+  const reference = String(form.get("reference") || "");
+  if (!/^ZT[A-Z0-9]{10}$/.test(reference)) return;
+  const row = (await q<{ event_id: string; organiser_id: string }>`
+    SELECT o.event_id, e.organiser_id FROM orders o JOIN events e ON e.id = o.event_id
+    WHERE o.reference = ${reference} AND o.status = 'paid'`)[0];
+  if (!row || (row.organiser_id !== user.id && !user.isAdmin)) return;
+  const { sendTicketEmail } = await import("@/lib/delivery");
+  await sendTicketEmail(reference, { force: true });
+  revalidatePath(`/organiser/events/${row.event_id}`);
+}

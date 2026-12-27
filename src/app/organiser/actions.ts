@@ -6,6 +6,7 @@ import { z } from "zod";
 import { q } from "@/lib/db";
 import { endSession, startSession } from "@/lib/auth";
 import { normalisePhone } from "@/lib/format";
+import { sendVerification } from "@/lib/account-email";
 
 export type FormState = { error?: string };
 
@@ -29,6 +30,7 @@ export async function register(_p: FormState, form: FormData): Promise<FormState
   const hash = await bcrypt.hash(password, 10);
   const u = (await q<{ id: string }>`
     INSERT INTO users (name, email, phone, password_hash) VALUES (${name}, ${email}, ${phone}, ${hash}) RETURNING id`)[0];
+  await sendVerification(u.id);
   await startSession(u.id);
   redirect("/organiser/events/new");
 }
@@ -38,10 +40,12 @@ export async function login(_p: FormState, form: FormData): Promise<FormState> {
   const password = String(form.get("password") || "");
   const u = (await q<{ id: string; password_hash: string }>`SELECT id, password_hash FROM users WHERE email = ${email}`)[0];
   const ok = u ? await bcrypt.compare(password, u.password_hash) : false;
-  if (!u || !ok) return { error: "Wrong email or password." };
+  if (!u || !ok) return { error: "Wrong email or password. Tap \u201cForgot password?\u201d to reset it." };
   await startSession(u.id);
   const next = String(form.get("next") || "");
-  redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/organiser");
+  if (next.startsWith("/") && !next.startsWith("//")) redirect(next);
+  const hasEvents = await q`SELECT 1 FROM events WHERE organiser_id = ${u.id} LIMIT 1`;
+  redirect(hasEvents.length ? "/organiser" : "/account");
 }
 
 export async function logout() {

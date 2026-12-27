@@ -5,6 +5,8 @@ import { q } from "@/lib/db";
 import { eventDate } from "@/lib/format";
 import { FEE_PERCENT } from "@/lib/config";
 import { BuyForm, type TicketOption } from "./buy-form";
+import { currentUser } from "@/lib/auth";
+import { displayPhone } from "@/lib/format";
 
 type Ev = {
   id: string;
@@ -48,6 +50,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const data = await load(slug);
   if (!data) notFound();
   const { ev, tickets } = data;
+  const buyer = await currentUser().catch(() => null);
   const past = new Date(ev.starts_at).getTime() < Date.now() - 6 * 3600 * 1000;
 
   const jsonLd = {
@@ -100,7 +103,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             ) : tickets.length === 0 ? (
               <p className="mt-3 text-zinc-600">Tickets are not on sale yet.</p>
             ) : (
-              <BuyForm eventId={ev.id} tickets={tickets} feePercent={FEE_PERCENT} />
+              <BuyForm eventId={ev.id} tickets={tickets} feePercent={FEE_PERCENT} defaults={buyer ? { name: buyer.name, email: buyer.email, phone: buyer.phone ? displayPhone(buyer.phone) : "" } : undefined} />
             )}
           </div>
         </aside>
