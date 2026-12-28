@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { put } from "@vercel/blob";
+import { uploadsEnabled } from "@/lib/config";
 import { currentUser } from "@/lib/auth";
 import { randomCode } from "@/lib/format";
 
@@ -8,7 +9,7 @@ const TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png",
 export async function POST(req: Request) {
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: "Please log in again." }, { status: 401 });
-  if (!process.env.BLOB_READ_WRITE_TOKEN) return NextResponse.json({ error: "Uploads are not set up yet. Paste a link instead." }, { status: 503 });
+  if (!uploadsEnabled()) return NextResponse.json({ error: "Uploads are not set up yet. Paste a link instead." }, { status: 503 });
 
   const form = await req.formData();
   const file = form.get("file");

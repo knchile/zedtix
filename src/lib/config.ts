@@ -25,3 +25,11 @@ export function adminEmails() {
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 }
+
+/**
+ * Poster uploads use Vercel Blob. Newer stores connect with BLOB_STORE_ID (Vercel signs requests
+ * with the project's OIDC token); older ones with BLOB_READ_WRITE_TOKEN. Either one turns uploads on.
+ */
+export function uploadsEnabled() {
+  return !!(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);
+}

@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { q } from "@/lib/db";
 import { displayPhone, eventDate, kwacha } from "@/lib/format";
-import { site } from "@/lib/config";
+import { site, uploadsEnabled } from "@/lib/config";
 import { statusMeta } from "@/lib/event-status";
 import { addTickets, resendTicketEmail, setPublished } from "../actions";
 import { PosterForm } from "./poster-form";
@@ -99,7 +99,7 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
         ))}
       </dl>
 
-      <PosterForm eventId={ev.id} uploads={!!process.env.BLOB_READ_WRITE_TOKEN} current={ev.image_url} required={posterRequired} />
+      <PosterForm eventId={ev.id} uploads={uploadsEnabled()} current={ev.image_url} required={posterRequired} />
 
       <section className="card mt-6 p-5">
         <h2 className="font-black">Share your event</h2>
