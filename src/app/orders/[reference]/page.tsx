@@ -7,6 +7,13 @@ import { displayPhone, eventDate, kwacha } from "@/lib/format";
 import { site } from "@/lib/config";
 import { QR } from "@/components/qr";
 import { StatusPoller } from "./status-poller";
+import { currentUser } from "@/lib/auth";
+
+function maskEmail(e: string) {
+  const [u, d] = e.split("@");
+  if (!d) return e;
+  return `${u.slice(0, 2)}${"•".repeat(Math.max(1, Math.min(6, u.length - 2)))}@${d}`;
+}
 
 export const metadata: Metadata = { title: "Your tickets", robots: { index: false } };
 
@@ -16,6 +23,7 @@ type Order = {
   status: string;
   buyer_name: string;
   buyer_phone: string;
+  buyer_email: string | null;
   total: number;
   provider_msg: string | null;
   title: string;
@@ -29,7 +37,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
   await connection();
   const { reference } = await params;
   const order = (await q<Order>`
-    SELECT o.id, o.reference, o.status, o.buyer_name, o.buyer_phone, o.total, o.provider_msg,
+    SELECT o.id, o.reference, o.status, o.buyer_name, o.buyer_phone, o.buyer_email, o.total, o.provider_msg,
            e.title, e.slug, e.venue, e.city, e.starts_at
     FROM orders o JOIN events e ON e.id = o.event_id WHERE o.reference = ${reference}`)[0];
   if (!order) notFound();
@@ -43,6 +51,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
       : [];
 
   const pageUrl = `${site.url}/orders/${order.reference}`;
+  const user = order.status === "paid" ? await currentUser().catch(() => null) : null;
 
   return (
     <div className="mx-auto max-w-xl px-4 py-8 sm:py-12">
@@ -77,17 +86,30 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
           <div className="mt-6 rounded-2xl bg-green-50 p-4 text-green-900">
             <p className="font-bold">{order.total === 0 ? "Booked." : "Payment received."} You&apos;re in, {order.buyer_name.split(" ")[0]}!</p>
             <p className="mt-1 text-sm">
-              Show the QR code at the door. Save this page or send it to yourself on WhatsApp so you can find it later.
+              {order.buyer_email
+                ? <>We&apos;re emailing your tickets to <strong>{maskEmail(order.buyer_email)}</strong> as a PDF. Show the QR code at the door.</>
+                : <>Show the QR code at the door. Save this page or download the PDF so you can find it later.</>}
             </p>
-            <a
-              className="btn mt-3 bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-700"
-              href={`https://wa.me/?text=${encodeURIComponent(`My ZedTix tickets for ${order.title}: ${pageUrl}`)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Send to my WhatsApp
-            </a>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <a className="btn bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-700" href={`/orders/${order.reference}/pdf`}>
+                Download PDF
+              </a>
+              <a
+                className="btn border border-green-600 px-4 py-2 text-sm text-green-800 hover:bg-green-100"
+                href={`https://wa.me/?text=${encodeURIComponent(`My ZedTix tickets for ${order.title}: ${pageUrl}`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Send to my WhatsApp
+              </a>
+            </div>
           </div>
+          {!user && (
+            <p className="mt-3 text-sm text-zinc-600">
+              Keep all your tickets in one place:{" "}
+              <Link className="font-semibold text-brand-600" href="/account/register">create a free account</Link> with the same email.
+            </p>
+          )}
           <ul className="mt-6 space-y-5">
             {tickets.map((t, i) => (
               <li key={t.code} className="overflow-hidden rounded-lg bg-white shadow-md ring-1 ring-zinc-200">

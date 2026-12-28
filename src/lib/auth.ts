@@ -15,7 +15,7 @@ function key() {
 }
 
 export type User = {
-  id: string; name: string; email: string; phone: string; isAdmin: boolean;
+  id: string; name: string; email: string; phone: string; isAdmin: boolean; emailVerified: boolean;
   /** Admins, and organisers an admin has approved, publish events without review. */
   trusted: boolean;
 };
@@ -48,21 +48,28 @@ export async function currentUser(): Promise<User | null> {
   try {
     const { payload } = await jwtVerify(token, key());
     if (!payload.sub) return null;
-    const rows = await q<{ id: string; name: string; email: string; phone: string; approved_at: string | null }>`
-      SELECT id, name, email, phone, approved_at FROM users WHERE id = ${payload.sub}`;
-    const row = rows[0];
-    if (!row) return null;
-    const { approved_at, ...u } = row;
+    const rows = await q<{ id: string; name: string; email: string; phone: string; email_verified_at: string | null; approved_at: string | null }>`
+      SELECT id, name, email, phone, email_verified_at, approved_at FROM users WHERE id = ${payload.sub}`;
+    const u = rows[0];
+    if (!u) return null;
     const isAdmin = adminEmails().includes(u.email.toLowerCase());
-    return { ...u, isAdmin, trusted: isAdmin || approved_at !== null };
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      phone: u.phone,
+      emailVerified: !!u.email_verified_at,
+      isAdmin,
+      trusted: isAdmin || u.approved_at !== null,
+    };
   } catch {
     return null;
   }
 }
 
-export async function requireUser(): Promise<User> {
+export async function requireUser(loginPath = "/organiser/login"): Promise<User> {
   const u = await currentUser();
-  if (!u) redirect("/organiser/login");
+  if (!u) redirect(loginPath);
   return u;
 }
 

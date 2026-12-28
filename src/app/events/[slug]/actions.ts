@@ -6,7 +6,8 @@ import { q } from "@/lib/db";
 import { MAX_PER_ORDER, bookingFee } from "@/lib/config";
 import { normalisePhone } from "@/lib/format";
 import { collect } from "@/lib/lipila";
-import { callbackUrl, expireStaleOrders, markFailed, markPaid, newReference, reserve } from "@/lib/orders";
+import { callbackUrl, expireStaleOrders, markFailed, markPaid, newReference, queueTicketEmail, reserve } from "@/lib/orders";
+import { currentUser } from "@/lib/auth";
 
 export type BuyState = { error?: string };
 
@@ -14,7 +15,7 @@ const schema = z.object({
   eventId: z.uuid(),
   name: z.string().trim().min(2, "Please enter your name").max(80),
   phone: z.string().trim().min(9, "Please enter your mobile money number"),
-  email: z.union([z.literal(""), z.email("Please check your email address")]).optional(),
+  email: z.email("Please enter your email address so we can send your tickets").transform((e) => e.toLowerCase()),
 });
 
 export async function createOrder(_prev: BuyState, form: FormData): Promise<BuyState> {
@@ -22,7 +23,7 @@ export async function createOrder(_prev: BuyState, form: FormData): Promise<BuyS
     eventId: form.get("eventId"),
     name: form.get("name"),
     phone: form.get("phone"),
-    email: form.get("email") ?? "",
+    email: String(form.get("email") ?? "").trim(),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Please check your details" };
   const { eventId, name, email } = parsed.data;
@@ -53,9 +54,10 @@ export async function createOrder(_prev: BuyState, form: FormData): Promise<BuyS
   const total = subtotal + fee;
   const reference = newReference();
 
+  const user = await currentUser().catch(() => null);
   const order = (await q<{ id: string }>`
-    INSERT INTO orders (event_id, reference, buyer_name, buyer_phone, buyer_email, subtotal, fee, total)
-    VALUES (${ev.id}, ${reference}, ${name}, ${phone}, ${email || null}, ${subtotal}, ${fee}, ${total})
+    INSERT INTO orders (event_id, reference, buyer_name, buyer_phone, buyer_email, subtotal, fee, total, user_id)
+    VALUES (${ev.id}, ${reference}, ${name}, ${phone}, ${email}, ${subtotal}, ${fee}, ${total}, ${user?.id ?? null})
     RETURNING id`)[0];
   for (const l of lines) {
     await q`INSERT INTO order_items (order_id, ticket_type_id, qty, unit_price) VALUES (${order.id}, ${l.ticketTypeId}, ${l.qty}, ${l.price})`;
@@ -63,6 +65,7 @@ export async function createOrder(_prev: BuyState, form: FormData): Promise<BuyS
 
   if (total === 0) {
     await markPaid(reference, "FREE");
+    queueTicketEmail(reference);
     redirect(`/orders/${reference}`);
   }
 
@@ -73,7 +76,7 @@ export async function createOrder(_prev: BuyState, form: FormData): Promise<BuyS
       amount: total,
       phone,
       narration: `ZedTix ${ev.title}`,
-      email: email || null,
+      email,
       callbackUrl: callbackUrl(),
     });
     if (!r.ok) failed = r.data.message || "The payment could not be started.";

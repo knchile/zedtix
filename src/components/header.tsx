@@ -15,11 +15,16 @@ export async function Header() {
             Browse events
           </Link>
           {user ? (
-            <Link href="/organiser" className="rounded-md px-3 py-2 text-white/85 hover:bg-white/10 hover:text-white">
-              My events
-            </Link>
+            <>
+              <Link href="/account" className="rounded-md px-3 py-2 text-white/85 hover:bg-white/10 hover:text-white">
+                My tickets
+              </Link>
+              <Link href="/organiser" className="hidden rounded-md px-3 py-2 text-white/85 hover:bg-white/10 hover:text-white sm:block">
+                My events
+              </Link>
+            </>
           ) : (
-            <Link href="/organiser/login" className="hidden rounded-md px-3 py-2 text-white/85 hover:bg-white/10 hover:text-white sm:block">
+            <Link href="/account/login" className="rounded-md px-3 py-2 text-white/85 hover:bg-white/10 hover:text-white">
               Sign in
             </Link>
           )}

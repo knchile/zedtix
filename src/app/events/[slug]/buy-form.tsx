@@ -7,7 +7,9 @@ export type TicketOption = { id: string; name: string; price: number; available:
 
 const MAX = 10;
 
-export function BuyForm({ eventId, tickets, feePercent }: { eventId: string; tickets: TicketOption[]; feePercent: number }) {
+export type BuyerDefaults = { name: string; email: string; phone: string };
+
+export function BuyForm({ eventId, tickets, feePercent, defaults }: { eventId: string; tickets: TicketOption[]; feePercent: number; defaults?: BuyerDefaults }) {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [state, action, pending] = useActionState<BuyState, FormData>(createOrder, {});
 
@@ -59,18 +61,19 @@ export function BuyForm({ eventId, tickets, feePercent }: { eventId: string; tic
           <div className="space-y-3">
             <div>
               <label className="label" htmlFor="name">Your name</label>
-              <input className="input" id="name" name="name" required autoComplete="name" />
+              <input className="input" id="name" name="name" required autoComplete="name" defaultValue={defaults?.name} />
             </div>
             <div>
               <label className="label" htmlFor="phone">{subtotal === 0 ? "Phone number" : "Mobile money number"}</label>
-              <input className="input" id="phone" name="phone" required inputMode="tel" autoComplete="tel" placeholder="097 123 4567" />
+              <input className="input" id="phone" name="phone" required inputMode="tel" autoComplete="tel" placeholder="097 123 4567" defaultValue={defaults?.phone} />
               <p className="mt-1 text-xs text-zinc-500">
                 {subtotal === 0 ? "So the organiser can reach you about the event." : "Airtel, MTN or Zamtel. You'll get a prompt on this phone to approve the payment."}
               </p>
             </div>
             <div>
-              <label className="label" htmlFor="email">Email (optional)</label>
-              <input className="input" id="email" name="email" type="email" autoComplete="email" />
+              <label className="label" htmlFor="email">Email</label>
+              <input className="input" id="email" name="email" type="email" required autoComplete="email" defaultValue={defaults?.email} />
+              <p className="mt-1 text-xs text-zinc-500">We email your {subtotal === 0 ? "tickets" : "tickets and receipt"} here as a PDF.</p>
             </div>
           </div>
 

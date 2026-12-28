@@ -30,6 +30,11 @@ export function AuthForm({ mode, next }: { mode: "login" | "register"; next?: st
         <input className="input" id="password" name="password" type="password" required minLength={mode === "register" ? 8 : 1}
           autoComplete={mode === "login" ? "current-password" : "new-password"} />
       </div>
+      {mode === "login" && (
+        <p className="-mt-2 text-right text-sm">
+          <Link className="font-semibold text-brand-600" href="/account/forgot">Forgot password?</Link>
+        </p>
+      )}
       {next && <input type="hidden" name="next" value={next} />}
       {state.error && <p role="alert" className="alert-error">{state.error}</p>}
       <button className="btn-primary w-full" disabled={pending}>

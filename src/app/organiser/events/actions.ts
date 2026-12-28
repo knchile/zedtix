@@ -7,7 +7,9 @@ import { q } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { randomCode, slugify } from "@/lib/format";
 
-export type EventFormState = { error?: string };
+export type EventFormState = { error?: string; ok?: boolean };
+
+const POSTER_REQUIRED = "Add your event poster. Buyers see it on your event page and on every ticket.";
 
 const schema = z.object({
   title: z.string().trim().min(3, "Give your event a title").max(120),
@@ -15,7 +17,7 @@ const schema = z.object({
   venue: z.string().trim().min(2, "Enter the venue").max(120),
   city: z.string().trim().min(2, "Enter the town or city").max(60),
   startsAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Choose the date and start time"),
-  imageUrl: z.union([z.literal(""), z.url("The poster link must be a web address")]).default(""),
+  imageUrl: z.string().trim().min(1, POSTER_REQUIRED).pipe(z.url("The poster link must be a web address")),
 });
 
 export async function createEvent(_p: EventFormState, form: FormData): Promise<EventFormState> {
@@ -54,7 +56,7 @@ export async function createEvent(_p: EventFormState, form: FormData): Promise<E
   const ev = (await q<{ id: string }>`
     INSERT INTO events (organiser_id, slug, title, description, venue, city, starts_at, image_url, status, submitted_at)
     VALUES (${user.id}, ${slug}, ${d.title}, ${d.description}, ${d.venue}, ${d.city}, ${startsAt.toISOString()},
-            ${d.imageUrl || null}, ${status}, ${status === "draft" ? null : new Date().toISOString()})
+            ${d.imageUrl}, ${status}, ${status === "draft" ? null : new Date().toISOString()})
     RETURNING id`)[0];
   for (const [i, t] of tickets.entries()) {
     await q`INSERT INTO ticket_types (event_id, name, price, quantity, sort) VALUES (${ev.id}, ${t.name}, ${t.price}, ${t.quantity}, ${i})`;
@@ -66,8 +68,8 @@ export async function createEvent(_p: EventFormState, form: FormData): Promise<E
 async function ownEvent(eventId: string) {
   const user = await requireUser();
   if (!/^[0-9a-f-]{36}$/.test(eventId)) redirect("/organiser");
-  const ev = (await q<{ id: string; organiser_id: string; slug: string; status: string }>`
-    SELECT id, organiser_id, slug, status FROM events WHERE id = ${eventId}`)[0];
+  const ev = (await q<{ id: string; organiser_id: string; slug: string; status: string; image_url: string | null }>`
+    SELECT id, organiser_id, slug, status, image_url FROM events WHERE id = ${eventId}`)[0];
   if (!ev || (ev.organiser_id !== user.id && !user.isAdmin)) redirect("/organiser");
   return { ev, user };
 }
@@ -81,6 +83,8 @@ export async function setPublished(form: FormData) {
   const { ev, user } = await ownEvent(String(form.get("eventId")));
   if (form.get("publish") === "1") {
     if (ev.status === "published" || ev.status === "pending") return;
+    // No event goes on sale (or into review) without a poster.
+    if (!ev.image_url) redirect(`/organiser/events/${ev.id}?poster=required`);
     const direct = user.isAdmin || (user.trusted && ev.status !== "rejected");
     if (direct) {
       await q`UPDATE events SET status = 'published', submitted_at = now(), review_note = NULL WHERE id = ${ev.id}`;
@@ -98,6 +102,18 @@ export async function setPublished(form: FormData) {
   revalidatePath("/");
 }
 
+/** Organiser (or admin) sets or changes an event's poster. */
+export async function updatePoster(_p: EventFormState, form: FormData): Promise<EventFormState> {
+  const { ev } = await ownEvent(String(form.get("eventId")));
+  const parsed = z.string().trim().min(1, POSTER_REQUIRED).pipe(z.url("The poster link must be a web address")).safeParse(form.get("imageUrl") ?? "");
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+  await q`UPDATE events SET image_url = ${parsed.data} WHERE id = ${ev.id}`;
+  revalidatePath(`/organiser/events/${ev.id}`);
+  revalidatePath(`/events/${ev.slug}`);
+  revalidatePath("/");
+  return { ok: true };
+}
+
 export async function addTickets(form: FormData) {
   const { ev } = await ownEvent(String(form.get("eventId")));
   const typeId = String(form.get("ticketTypeId"));
@@ -110,4 +126,18 @@ export async function addTickets(form: FormData) {
 export async function gateLookup(form: FormData) {
   const code = String(form.get("code") || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   if (code) redirect(`/t/${code}`);
+}
+
+/** Organiser (or admin) re-sends a buyer's ticket email. */
+export async function resendTicketEmail(form: FormData) {
+  const user = await requireUser();
+  const reference = String(form.get("reference") || "");
+  if (!/^ZT[A-Z0-9]{10}$/.test(reference)) return;
+  const row = (await q<{ event_id: string; organiser_id: string }>`
+    SELECT o.event_id, e.organiser_id FROM orders o JOIN events e ON e.id = o.event_id
+    WHERE o.reference = ${reference} AND o.status = 'paid'`)[0];
+  if (!row || (row.organiser_id !== user.id && !user.isAdmin)) return;
+  const { sendTicketEmail } = await import("@/lib/delivery");
+  await sendTicketEmail(reference, { force: true });
+  revalidatePath(`/organiser/events/${row.event_id}`);
 }

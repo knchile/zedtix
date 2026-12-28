@@ -3,14 +3,50 @@ import { db, q } from "./db";
 import { HOLD_MINUTES, site } from "./config";
 import { randomCode } from "./format";
 import { checkStatus, isFailure, isSuccess } from "./lipila";
+import { MAX_EMAIL_ATTEMPTS, sendTicketEmail } from "./delivery";
+import { after } from "next/server";
 
-/** Release tickets held by orders that were never paid. Cheap; called on each checkout. */
+/**
+ * Release tickets held by orders that were never paid. Called on each checkout and by the sweep.
+ * Before giving up on an order it asks Lipila once more, so a buyer who approved late
+ * (or whose callback never arrived) still gets their tickets.
+ */
 export async function expireStaleOrders() {
-  const stale = await q<{ id: string }>`
-    UPDATE orders SET status = 'expired'
+  const stale = await q<{ reference: string }>`
+    SELECT reference FROM orders
     WHERE status = 'pending' AND created_at < now() - make_interval(mins => ${HOLD_MINUTES})
-    RETURNING id`;
-  for (const o of stale) await releaseItems(o.id);
+    ORDER BY created_at LIMIT 10`;
+  await Promise.all(
+    stale.map(async ({ reference }) => {
+      try {
+        const r = await checkStatus(reference);
+        if (r && isSuccess(r.status)) {
+          await markPaid(reference, r.externalId ?? r.identifier ?? null);
+          queueTicketEmail(reference);
+          return;
+        }
+        if (r && isFailure(r.status)) {
+          await markFailed(reference, r.message);
+          return;
+        }
+      } catch (err) {
+        console.error("[orders] status check before expiry failed", reference, err);
+      }
+      const rows = await q<{ id: string }>`
+        UPDATE orders SET status = 'expired' WHERE reference = ${reference} AND status = 'pending' RETURNING id`;
+      if (rows[0]) await releaseItems(rows[0].id);
+    })
+  );
+}
+
+/** Send the ticket email after the response has gone out, or straight away outside a request. */
+export function queueTicketEmail(reference: string) {
+  const job = () => sendTicketEmail(reference).then(() => undefined);
+  try {
+    after(job);
+  } catch {
+    void job();
+  }
 }
 
 async function releaseItems(orderId: string) {
@@ -41,30 +77,45 @@ export async function reserve(lines: { ticketTypeId: string; qty: number }[]) {
   return true;
 }
 
-/** Mark a pending order paid and issue its tickets. Idempotent. */
+/** Mark an order paid and issue its tickets. Idempotent, and safe to run twice at once. */
 export async function markPaid(reference: string, providerRef?: string | null) {
   const rows = await q<{ id: string; event_id: string }>`
-    UPDATE orders SET status = 'paid', paid_at = now(), provider_ref = COALESCE(${providerRef ?? null}, provider_ref)
+    UPDATE orders SET status = 'paid', paid_at = COALESCE(paid_at, now()),
+      provider_ref = COALESCE(${providerRef ?? null}, provider_ref)
     WHERE reference = ${reference} AND status IN ('pending', 'expired', 'failed')
     RETURNING id, event_id`;
-  const order = rows[0];
-  if (!order) return; // already paid or unknown
+  const order =
+    rows[0] ?? (await q<{ id: string; event_id: string }>`SELECT id, event_id FROM orders WHERE reference = ${reference} AND status = 'paid'`)[0];
+  if (!order) return false;
+  await issueTickets(order.id, order.event_id);
+  return true;
+}
 
+/**
+ * Create the tickets for a paid order if it has none yet. One statement inside a per-order lock,
+ * so two callers at the same moment can never issue the tickets twice.
+ */
+export async function issueTickets(orderId: string, eventId: string) {
   const items = await q<{ ticket_type_id: string; qty: number }>`
-    SELECT ticket_type_id, qty FROM order_items WHERE order_id = ${order.id}`;
-  const existing = await q<{ n: number }>`SELECT count(*)::int AS n FROM tickets WHERE order_id = ${order.id}`;
-  if ((existing[0]?.n ?? 0) > 0) return;
-
-  const sql = db();
-  const inserts = [];
+    SELECT ticket_type_id, qty FROM order_items WHERE order_id = ${orderId}`;
+  const codes: string[] = [];
+  const types: string[] = [];
   for (const it of items) {
     for (let i = 0; i < it.qty; i++) {
-      inserts.push(sql`
-        INSERT INTO tickets (code, order_id, event_id, ticket_type_id)
-        VALUES (${randomCode(10)}, ${order.id}, ${order.event_id}, ${it.ticket_type_id})`);
+      codes.push(randomCode(10));
+      types.push(it.ticket_type_id);
     }
   }
-  await sql.transaction(inserts);
+  if (codes.length === 0) return;
+  const sql = db();
+  await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(hashtext(${orderId}))`,
+    sql`
+      INSERT INTO tickets (code, order_id, event_id, ticket_type_id)
+      SELECT x.code, ${orderId}::uuid, ${eventId}::uuid, x.type::uuid
+      FROM unnest(${codes}::text[], ${types}::text[]) AS x(code, type)
+      WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE order_id = ${orderId}::uuid)`,
+  ]);
 }
 
 /** Re-hold tickets for an order that is being revived after release. */
@@ -96,6 +147,7 @@ export async function syncOrder(reference: string) {
   if (isSuccess(r.status)) {
     if (order.status !== "pending") await rehold(order.id);
     await markPaid(reference, r.externalId ?? r.identifier ?? null);
+    queueTicketEmail(reference);
     return "paid";
   }
   if (isFailure(r.status) && order.status === "pending") {
@@ -111,4 +163,51 @@ export function newReference() {
 
 export function callbackUrl() {
   return `${site.url}/api/lipila/callback`;
+}
+
+/**
+ * Safety net, run by the scheduled job: confirms payments whose callback never came,
+ * repairs paid orders without tickets, and retries ticket emails that failed.
+ */
+export async function sweep() {
+  const out = { expiredChecked: 0, revived: 0, ticketsRepaired: 0, emailsSent: 0 };
+  await expireStaleOrders();
+
+  const expired = await q<{ id: string; reference: string }>`
+    SELECT id, reference FROM orders
+    WHERE status = 'expired' AND total > 0 AND created_at > now() - interval '24 hours'
+    ORDER BY created_at DESC LIMIT 25`;
+  for (const o of expired) {
+    out.expiredChecked++;
+    try {
+      const r = await checkStatus(o.reference);
+      if (r && isSuccess(r.status)) {
+        await rehold(o.id);
+        await markPaid(o.reference, r.externalId ?? r.identifier ?? null);
+        out.revived++;
+      }
+    } catch (err) {
+      console.error("[sweep] status check failed", o.reference, err);
+    }
+  }
+
+  const noTickets = await q<{ id: string; event_id: string }>`
+    SELECT o.id, o.event_id FROM orders o
+    WHERE o.status = 'paid' AND o.paid_at > now() - interval '7 days'
+      AND NOT EXISTS (SELECT 1 FROM tickets k WHERE k.order_id = o.id)
+    LIMIT 25`;
+  for (const o of noTickets) {
+    await issueTickets(o.id, o.event_id);
+    out.ticketsRepaired++;
+  }
+
+  const unsent = await q<{ reference: string }>`
+    SELECT reference FROM orders
+    WHERE status = 'paid' AND buyer_email IS NOT NULL AND ticket_email_sent_at IS NULL
+      AND ticket_email_attempts < ${MAX_EMAIL_ATTEMPTS} AND paid_at > now() - interval '7 days'
+    ORDER BY paid_at LIMIT 10`;
+  for (const o of unsent) {
+    if ((await sendTicketEmail(o.reference)) === "sent") out.emailsSent++;
+  }
+  return out;
 }

@@ -6,19 +6,21 @@ import { q } from "@/lib/db";
 import { displayPhone, eventDate, kwacha } from "@/lib/format";
 import { site } from "@/lib/config";
 import { statusMeta } from "@/lib/event-status";
-import { addTickets, setPublished } from "../actions";
+import { addTickets, resendTicketEmail, setPublished } from "../actions";
+import { PosterForm } from "./poster-form";
 
 export const metadata: Metadata = { title: "Event sales", robots: { index: false } };
 
-type Ev = { id: string; organiser_id: string; title: string; slug: string; status: string; starts_at: string; venue: string; city: string; review_note: string | null };
+type Ev = { id: string; organiser_id: string; title: string; slug: string; status: string; starts_at: string; venue: string; city: string; image_url: string | null; review_note: string | null };
 type TT = { id: string; name: string; price: number; quantity: number; sold: number; checked_in: number };
-type O = { reference: string; buyer_name: string; buyer_phone: string; subtotal: number; status: string; created_at: string; qty: number };
+type O = { reference: string; buyer_name: string; buyer_phone: string; buyer_email: string | null; subtotal: number; status: string; created_at: string; qty: number; emailed: string | null; email_error: string | null };
 
-export default async function EventAdmin({ params }: { params: Promise<{ id: string }> }) {
+export default async function EventAdmin({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ poster?: string }> }) {
   const user = await requireUser();
   const { id } = await params;
+  const posterRequired = (await searchParams).poster === "required";
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city, review_note FROM events WHERE id = ${id}`)[0];
+  const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city, image_url, review_note FROM events WHERE id = ${id}`)[0];
   if (!ev || (ev.organiser_id !== user.id && !user.isAdmin)) notFound();
 
   const [types, orders] = await Promise.all([
@@ -28,7 +30,8 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
         (SELECT count(*) FROM tickets k WHERE k.ticket_type_id = t.id AND k.checked_in_at IS NOT NULL)::int AS checked_in
       FROM ticket_types t WHERE t.event_id = ${ev.id} ORDER BY t.sort`,
     q<O>`
-      SELECT o.reference, o.buyer_name, o.buyer_phone, o.subtotal, o.status, o.created_at,
+      SELECT o.reference, o.buyer_name, o.buyer_phone, o.buyer_email, o.subtotal, o.status, o.created_at,
+        o.ticket_email_sent_at AS emailed, o.ticket_email_error AS email_error,
         (SELECT COALESCE(sum(qty), 0) FROM order_items i WHERE i.order_id = o.id)::int AS qty
       FROM orders o WHERE o.event_id = ${ev.id} AND o.status IN ('paid', 'pending')
       ORDER BY o.created_at DESC LIMIT 200`,
@@ -95,6 +98,8 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
           </div>
         ))}
       </dl>
+
+      <PosterForm eventId={ev.id} uploads={!!process.env.BLOB_READ_WRITE_TOKEN} current={ev.image_url} required={posterRequired} />
 
       <section className="card mt-6 p-5">
         <h2 className="font-black">Share your event</h2>
@@ -164,7 +169,7 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
           <div className="card mt-3 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
-                <tr><th className="p-3">Buyer</th><th className="p-3">Phone</th><th className="p-3">Tickets</th><th className="p-3">Amount</th><th className="p-3">Status</th></tr>
+                <tr><th className="p-3">Buyer</th><th className="p-3">Phone</th><th className="p-3">Tickets</th><th className="p-3">Amount</th><th className="p-3">Status</th><th className="p-3">Tickets sent</th></tr>
               </thead>
               <tbody>
                 {orders.map((o) => (
@@ -177,6 +182,29 @@ export default async function EventAdmin({ params }: { params: Promise<{ id: str
                       <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${o.status === "paid" ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>
                         {o.status === "paid" ? "Paid" : "Awaiting payment"}
                       </span>
+                    </td>
+                    <td className="p-3">
+                      {o.status === "paid" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-zinc-500" title={o.email_error ?? undefined}>
+                            {o.buyer_email ? (o.emailed ? "Emailed" : o.email_error ? "Email failed" : "Sending…") : "No email"}
+                          </span>
+                          {o.buyer_email && (
+                            <form action={resendTicketEmail}>
+                              <input type="hidden" name="reference" value={o.reference} />
+                              <button className="text-xs font-semibold text-brand-600 hover:underline">Resend email</button>
+                            </form>
+                          )}
+                          <a
+                            className="text-xs font-semibold text-brand-600 hover:underline"
+                            href={`https://wa.me/${o.buyer_phone}?text=${encodeURIComponent(`Hi ${o.buyer_name.split(" ")[0]}, here are your ZedTix tickets for ${ev.title}: ${site.url}/orders/${o.reference}`)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            WhatsApp
+                          </a>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}
