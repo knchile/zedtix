@@ -3,9 +3,10 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { q } from "@/lib/db";
 import { statusMeta } from "@/lib/event-status";
-import { eventDate } from "@/lib/format";
-import { FEE_PERCENT } from "@/lib/config";
+import { eventDate, kwacha } from "@/lib/format";
+import { FEE_PERCENT, site } from "@/lib/config";
 import { BuyForm, type TicketOption } from "./buy-form";
+import { ShareButtons } from "./share-buttons";
 import { currentUser } from "@/lib/auth";
 import { displayPhone } from "@/lib/format";
 
@@ -39,17 +40,27 @@ async function load(slug: string, allowPreview = false) {
   return { ev, tickets };
 }
 
+/** "Tickets from K25." / "Free entry." for share text and link previews. */
+function priceLine(tickets: TicketOption[]) {
+  if (tickets.length === 0) return "";
+  const min = Math.min(...tickets.map((t) => t.price));
+  return min === 0 ? "Free entry." : `Tickets from ${kwacha(min)}.`;
+}
+
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const data = await load(slug).catch(() => null);
   if (!data) return { title: "Event not found" };
-  const { ev } = data;
-  const description = `${eventDate(ev.starts_at)} at ${ev.venue}, ${ev.city}. Buy tickets with mobile money on ZedTix.`;
+  const { ev, tickets } = data;
+  const description = `${eventDate(ev.starts_at)} at ${ev.venue}, ${ev.city}. ${priceLine(tickets)} Pay with mobile money on ZedTix.`;
+  const images = ev.image_url ? [ev.image_url] : undefined;
   return {
     title: ev.title,
     description,
     alternates: { canonical: `/events/${ev.slug}` },
-    openGraph: { title: ev.title, description, images: ev.image_url ? [ev.image_url] : undefined },
+    // A large poster preview when the link is shared on WhatsApp, Facebook or X.
+    openGraph: { title: ev.title, description, siteName: site.name, type: "website", url: `/events/${ev.slug}`, images },
+    twitter: { card: "summary_large_image", title: ev.title, description, images },
   };
 }
 
@@ -106,6 +117,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           <p className="mt-2 text-lg text-zinc-700">
             {ev.venue}, {ev.city}
           </p>
+          {!preview && !past && (
+            <ShareButtons
+              url={`${site.url}/events/${ev.slug}`}
+              title={ev.title}
+              text={`📅 ${eventDate(ev.starts_at)}\n📍 ${ev.venue}, ${ev.city}\n${priceLine(tickets)}`}
+            />
+          )}
           {ev.description && (
             <div className="mt-6 whitespace-pre-line leading-relaxed text-zinc-700">{ev.description}</div>
           )}
