@@ -106,7 +106,7 @@ export default async function Admin() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="border-t border-zinc-100">
-                <td className="p-3"><Link className="font-semibold hover:underline" href={`/organiser/events/${r.id}`}>{r.title}</Link><br /><span className="text-zinc-500">{eventDate(r.starts_at)}</span></td>
+                <td className="p-3"><Link className="font-semibold hover:underline" href={`/organiser/events/${r.id}`}>{r.title}</Link><br /><span className="text-zinc-500">{eventDate(r.starts_at)}</span> · <Link className="font-semibold text-brand-600 hover:underline" href={`/organiser/events/${r.id}/edit`}>Edit</Link></td>
                 <td className="p-3"><StatusBadge status={r.status} /></td>
                 <td className="p-3">{r.organiser}<br /><span className="text-zinc-500">{displayPhone(r.organiser_phone)}</span></td>
                 <td className="p-3">{r.tickets}</td>
@@ -159,6 +159,7 @@ function ReviewCard({ r, types }: { r: ReviewRow; types: TypeRow[] }) {
             </p>
             <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
               <Link className="text-brand-600 hover:underline" href={`/events/${r.slug}`} target="_blank">Preview page</Link>
+              <Link className="text-zinc-800 hover:underline" href={`/organiser/events/${r.id}/edit`}>Edit details</Link>
               <a className="text-green-700 hover:underline" target="_blank" rel="noopener noreferrer"
                 href={`https://wa.me/${r.organiser_phone.replace(/\D/g, "")}?text=${encodeURIComponent(waText)}`}>WhatsApp organiser</a>
             </div>

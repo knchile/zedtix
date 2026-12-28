@@ -6,6 +6,7 @@ import { z } from "zod";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { randomCode, slugify } from "@/lib/format";
+import { canEditEvent } from "@/lib/event-permissions";
 
 export type EventFormState = { error?: string; ok?: boolean };
 
@@ -140,4 +141,99 @@ export async function resendTicketEmail(form: FormData) {
   const { sendTicketEmail } = await import("@/lib/delivery");
   await sendTicketEmail(reference, { force: true });
   revalidatePath(`/organiser/events/${row.event_id}`);
+}
+
+const editSchema = schema.omit({ imageUrl: true });
+
+/**
+ * Edit an event's details and ticket types (admins, or organisers as canEditEvent allows).
+ * The slug never changes, so links already shared keep working. Ticket rules: a type's quantity
+ * can't drop below what is sold or held for pending payments, and a type that has any orders
+ * can't be removed. Price changes apply to new orders only; existing orders keep what they paid.
+ */
+export async function updateEvent(_p: EventFormState, form: FormData): Promise<EventFormState> {
+  const { ev, user } = await ownEvent(String(form.get("eventId")));
+  if (!canEditEvent(user, ev)) {
+    return { error: "This event is on sale. Contact ZedTix on WhatsApp to change it." };
+  }
+  const parsed = editSchema.safeParse({
+    title: form.get("title"),
+    description: form.get("description") ?? "",
+    venue: form.get("venue"),
+    city: form.get("city"),
+    startsAt: form.get("startsAt"),
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+  const d = parsed.data;
+
+  const current = (await q<{ starts_at: string }>`SELECT starts_at FROM events WHERE id = ${ev.id}`)[0];
+  const startsAt = new Date(`${d.startsAt}:00+02:00`);
+  const dateChanged = Math.abs(startsAt.getTime() - new Date(current.starts_at).getTime()) >= 60_000;
+  if (dateChanged && startsAt.getTime() < Date.now() && !user.isAdmin) {
+    return { error: "The new date must be in the future." };
+  }
+
+  const existing = await q<{ id: string; name: string; reserved: number; orders: number }>`
+    SELECT t.id, t.name, t.reserved,
+      (SELECT count(*) FROM order_items i WHERE i.ticket_type_id = t.id)::int AS orders
+    FROM ticket_types t WHERE t.event_id = ${ev.id}`;
+  const byId = new Map(existing.map((t) => [t.id, t]));
+
+  const ids = form.getAll("ticketId").map(String);
+  const names = form.getAll("ticketName").map((v) => String(v).trim());
+  const rawPrices = form.getAll("ticketPrice").map((v) => String(v).trim());
+  const qtys = form.getAll("ticketQty").map((v) => Math.round(Number(v)));
+  const removeIds = new Set(form.getAll("removeTicket").map(String));
+
+  type Line = { id: string | null; name: string; price: number; quantity: number };
+  const keep: Line[] = [];
+  for (let i = 0; i < names.length; i++) {
+    const id = ids[i] || null;
+    if (id && !byId.has(id)) return { error: "Please reload the page and try again." };
+    if (id && removeIds.has(id)) continue;
+    if (!names[i]) {
+      if (id) return { error: "Every ticket type needs a name." };
+      continue; // empty new row
+    }
+    const price = rawPrices[i] === "" ? NaN : Math.round(Number(rawPrices[i]));
+    if (!(price >= 0)) return { error: `Set a price for "${names[i]}". Type 0 for a free ticket.` };
+    if (!(qtys[i] >= 1 && qtys[i] <= 100000)) return { error: `Set how many "${names[i]}" tickets are available.` };
+    const held = id ? byId.get(id)!.reserved : 0;
+    if (qtys[i] < held) {
+      return { error: `"${names[i]}" already has ${held} tickets sold or being paid for, so it can't go below ${held}.` };
+    }
+    keep.push({ id, name: names[i], price, quantity: qtys[i] });
+  }
+  for (const id of removeIds) {
+    const t = byId.get(id);
+    if (t && (t.orders > 0 || t.reserved > 0)) {
+      return { error: `"${t.name}" already has orders, so it can't be removed. Set its quantity to what's sold instead.` };
+    }
+  }
+  if (keep.length === 0) return { error: "Keep at least one ticket type." };
+  if (keep.length > 12) return { error: "Up to 12 ticket types per event." };
+
+  await q`
+    UPDATE events SET title = ${d.title}, description = ${d.description}, venue = ${d.venue}, city = ${d.city},
+      starts_at = ${startsAt.toISOString()}
+    WHERE id = ${ev.id}`;
+  for (const id of removeIds) {
+    if (byId.has(id)) await q`DELETE FROM ticket_types WHERE id = ${id} AND event_id = ${ev.id} AND reserved = 0`;
+  }
+  for (const [i, t] of keep.entries()) {
+    if (t.id) {
+      await q`
+        UPDATE ticket_types SET name = ${t.name}, price = ${t.price}, quantity = ${t.quantity}, sort = ${i}
+        WHERE id = ${t.id} AND event_id = ${ev.id} AND reserved <= ${t.quantity}`;
+    } else {
+      await q`INSERT INTO ticket_types (event_id, name, price, quantity, sort) VALUES (${ev.id}, ${t.name}, ${t.price}, ${t.quantity}, ${i})`;
+    }
+  }
+
+  revalidatePath(`/organiser/events/${ev.id}`);
+  revalidatePath(`/events/${ev.slug}`);
+  revalidatePath("/organiser");
+  revalidatePath("/admin");
+  revalidatePath("/");
+  redirect(`/organiser/events/${ev.id}?saved=1`);
 }

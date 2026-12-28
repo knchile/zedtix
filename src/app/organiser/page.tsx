@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { q } from "@/lib/db";
 import { eventDate, kwacha } from "@/lib/format";
 import { StatusBadge } from "@/lib/event-status";
+import { canEditEvent } from "@/lib/event-permissions";
 import { logout } from "./actions";
 
 export const metadata: Metadata = { title: "My events", robots: { index: false } };
@@ -60,6 +61,11 @@ export default async function Dashboard() {
                   <StatusBadge status={e.status} />
                 </div>
               </Link>
+              {canEditEvent(user, { organiser_id: user.id, status: e.status }) && (
+                <Link href={`/organiser/events/${e.id}/edit`} className="btn-ghost w-full shrink-0 sm:w-auto">
+                  Edit
+                </Link>
+              )}
               {(e.status === "published" || e.sold > 0) && (
                 <Link href={`/organiser/events/${e.id}/scan`} className="btn-primary w-full shrink-0 sm:w-auto">
                   <ScanIcon /> Admit guests

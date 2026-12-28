@@ -6,6 +6,7 @@ import { q } from "@/lib/db";
 import { displayPhone, eventDate, kwacha } from "@/lib/format";
 import { site, uploadsEnabled } from "@/lib/config";
 import { statusMeta } from "@/lib/event-status";
+import { canEditEvent } from "@/lib/event-permissions";
 import { addTickets, resendTicketEmail, setPublished } from "../actions";
 import { PosterForm } from "./poster-form";
 
@@ -15,10 +16,12 @@ type Ev = { id: string; organiser_id: string; title: string; slug: string; statu
 type TT = { id: string; name: string; price: number; quantity: number; sold: number; checked_in: number };
 type O = { reference: string; buyer_name: string; buyer_phone: string; buyer_email: string | null; subtotal: number; status: string; created_at: string; qty: number; emailed: string | null; email_error: string | null };
 
-export default async function EventAdmin({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ poster?: string }> }) {
+export default async function EventAdmin({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ poster?: string; saved?: string }> }) {
   const user = await requireUser();
   const { id } = await params;
-  const posterRequired = (await searchParams).poster === "required";
+  const sp = await searchParams;
+  const posterRequired = sp.poster === "required";
+  const saved = sp.saved === "1";
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city, image_url, review_note FROM events WHERE id = ${id}`)[0];
   if (!ev || (ev.organiser_id !== user.id && !user.isAdmin)) notFound();
@@ -62,12 +65,24 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
           <h1 className="text-3xl font-black tracking-tight">{ev.title}</h1>
           <p className="text-zinc-600">{eventDate(ev.starts_at)} · {ev.venue}, {ev.city}</p>
         </div>
-        <form action={setPublished}>
-          <input type="hidden" name="eventId" value={ev.id} />
-          <input type="hidden" name="publish" value={action.publish} />
-          <button className={action.style}>{action.label}</button>
-        </form>
+        <div className="flex flex-wrap gap-2">
+          {canEditEvent(user, ev) && (
+            <Link href={`/organiser/events/${ev.id}/edit`} className="btn-ghost">Edit details</Link>
+          )}
+          <form action={setPublished}>
+            <input type="hidden" name="eventId" value={ev.id} />
+            <input type="hidden" name="publish" value={action.publish} />
+            <button className={action.style}>{action.label}</button>
+          </form>
+        </div>
       </div>
+      {saved && <p role="status" className="mt-4 rounded-md bg-green-50 p-3 text-sm font-semibold text-green-800">Changes saved. They&apos;re on the event page now.</p>}
+      {!canEditEvent(user, ev) && (
+        <p className="mt-3 text-sm text-zinc-600">
+          Need to change something on this live event?{" "}
+          <a className="font-semibold underline" href={support} target="_blank" rel="noopener noreferrer">Message ZedTix</a> and we&apos;ll update it for you.
+        </p>
+      )}
 
       {inReview && (
         <div role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
