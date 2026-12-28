@@ -128,3 +128,69 @@ ${button(link, "Confirm my email")}
     text: `Welcome to ZedTix, ${first}!\n\nConfirm your email here:\n${link}\n\nThis link expires in 3 days.`,
   };
 }
+
+export type SaleAlert = {
+  reference: string;
+  title: string;
+  starts_at: string;
+  organiser: string;
+  buyer_name: string;
+  buyer_phone: string;
+  buyer_email: string | null;
+  subtotal: number;
+  fee: number;
+  total: number;
+  lines: { name: string; qty: number; unit_price: number }[];
+  soldTotal: number;
+  capacity: number;
+  revenue: number;
+  eventId: string;
+};
+
+/**
+ * "You sold a ticket" email. The host version shows ticket revenue; the admin version also shows
+ * who hosts the event and the booking fee ZedTix earned.
+ */
+export function saleAlertEmail(s: SaleAlert, audience: "host" | "admin") {
+  const n = s.lines.reduce((a, l) => a + l.qty, 0);
+  const what = s.lines.map((l) => `${l.qty} × ${l.name}`).join(", ");
+  const free = s.total === 0;
+  const subject = audience === "host"
+    ? `🎟️ You sold ${n === 1 ? "a ticket" : `${n} tickets`}: ${s.title}`
+    : `[ZedTix sale] ${what} for ${s.title}${free ? " (free)" : ` · ${kwacha(s.total)}`}`;
+  const link = audience === "host" ? `${site.url}/organiser/events/${s.eventId}` : `${site.url}/admin`;
+  const left = Math.max(0, s.capacity - s.soldTotal);
+  const row = (k: string, v: string) =>
+    `<tr><td style="padding:6px 0;color:#71717a;width:42%;">${esc(k)}</td><td style="padding:6px 0;font-weight:bold;">${esc(v)}</td></tr>`;
+
+  const rows = [
+    row("Tickets", what),
+    row(free ? "Price" : "Ticket value", free ? "Free" : kwacha(s.subtotal)),
+    ...(audience === "admin" && !free ? [row("Booking fee (ZedTix)", kwacha(s.fee)), row("Buyer paid", kwacha(s.total))] : []),
+    row("Buyer", s.buyer_name),
+    row("Phone", s.buyer_phone),
+    ...(s.buyer_email ? [row("Email", s.buyer_email)] : []),
+    row("Order", s.reference),
+    ...(audience === "admin" ? [row("Host", s.organiser)] : []),
+  ].join("");
+
+  const body = `<p style="margin:0 0 4px;font-size:13px;font-weight:bold;color:#157a00;text-transform:uppercase;letter-spacing:1px;">${free ? "New booking" : "New sale"}</p>
+<h1 style="margin:0 0 12px;${FONT}font-size:22px;line-height:1.25;color:#0a0d0b;">${esc(what)}</h1>
+<p style="margin:0 0 4px;font-size:17px;font-weight:bold;">${esc(s.title)}</p>
+<p style="margin:0 0 12px;color:#52525b;">${esc(eventDate(s.starts_at))}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${FONT}font-size:15px;border-top:1px solid #e4e4e7;">${rows}</table>
+<p style="margin:16px 0 0;padding:12px 14px;background:#f0f7ee;border-radius:8px;">So far: <strong>${s.soldTotal}</strong> of ${s.capacity} tickets sold${s.revenue > 0 ? `, <strong>${esc(kwacha(s.revenue))}</strong> in ticket sales` : ""}. ${left} left.</p>
+${button(link, audience === "host" ? "See all sales" : "Open admin")}`;
+
+  const text = `${free ? "New booking" : "New sale"}: ${what}
+${s.title}, ${eventDate(s.starts_at)}
+
+${free ? "Free" : `Ticket value: ${kwacha(s.subtotal)}`}${audience === "admin" && !free ? `\nBooking fee: ${kwacha(s.fee)}\nBuyer paid: ${kwacha(s.total)}` : ""}
+Buyer: ${s.buyer_name}, ${s.buyer_phone}${s.buyer_email ? `, ${s.buyer_email}` : ""}
+Order: ${s.reference}${audience === "admin" ? `\nHost: ${s.organiser}` : ""}
+
+So far: ${s.soldTotal} of ${s.capacity} sold${s.revenue > 0 ? `, ${kwacha(s.revenue)} in ticket sales` : ""}. ${left} left.
+${link}`;
+
+  return { subject, html: layout({ preheader: `${what} · ${s.title}`, body }), text };
+}

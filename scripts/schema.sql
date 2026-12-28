@@ -96,6 +96,9 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users(id) ON
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS ticket_email_sent_at timestamptz;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS ticket_email_attempts integer NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS ticket_email_error text;
+-- Sale alert to the event host and ZedTix admins, sent once per paid order.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS sale_alert_sent_at timestamptz;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS sale_alert_attempts integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS orders_user_idx ON orders (user_id);
 CREATE INDEX IF NOT EXISTS orders_email_idx ON orders (lower(buyer_email));
 

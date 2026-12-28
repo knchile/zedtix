@@ -3,7 +3,7 @@ import { db, q } from "./db";
 import { HOLD_MINUTES, site } from "./config";
 import { randomCode } from "./format";
 import { checkStatus, isFailure, isSuccess } from "./lipila";
-import { MAX_EMAIL_ATTEMPTS, sendTicketEmail } from "./delivery";
+import { MAX_EMAIL_ATTEMPTS, sendSaleAlert, sendTicketEmail } from "./delivery";
 import { after } from "next/server";
 
 /**
@@ -39,9 +39,13 @@ export async function expireStaleOrders() {
   );
 }
 
-/** Send the ticket email after the response has gone out, or straight away outside a request. */
+/**
+ * After a sale: email the buyer their tickets, and alert the event host and ZedTix admins.
+ * Runs after the response has gone out, or straight away outside a request.
+ */
 export function queueTicketEmail(reference: string) {
-  const job = () => sendTicketEmail(reference).then(() => undefined);
+  const job = () =>
+    Promise.allSettled([sendTicketEmail(reference), sendSaleAlert(reference)]).then(() => undefined);
   try {
     after(job);
   } catch {
@@ -170,7 +174,7 @@ export function callbackUrl() {
  * repairs paid orders without tickets, and retries ticket emails that failed.
  */
 export async function sweep() {
-  const out = { expiredChecked: 0, revived: 0, ticketsRepaired: 0, emailsSent: 0 };
+  const out = { expiredChecked: 0, revived: 0, ticketsRepaired: 0, emailsSent: 0, saleAlertsSent: 0 };
   await expireStaleOrders();
 
   const expired = await q<{ id: string; reference: string }>`
@@ -208,6 +212,16 @@ export async function sweep() {
     ORDER BY paid_at LIMIT 10`;
   for (const o of unsent) {
     if ((await sendTicketEmail(o.reference)) === "sent") out.emailsSent++;
+  }
+
+  // Sale alerts that failed or never ran. Only recent orders, so old sales are never announced late.
+  const unalerted = await q<{ reference: string }>`
+    SELECT reference FROM orders
+    WHERE status = 'paid' AND sale_alert_sent_at IS NULL AND sale_alert_attempts < ${MAX_EMAIL_ATTEMPTS}
+      AND paid_at > now() - interval '1 day'
+    ORDER BY paid_at LIMIT 10`;
+  for (const o of unalerted) {
+    if ((await sendSaleAlert(o.reference)) === "sent") out.saleAlertsSent++;
   }
   return out;
 }

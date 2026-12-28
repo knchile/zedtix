@@ -1,11 +1,11 @@
 import "server-only";
 import QRCode from "qrcode";
 import { q } from "./db";
-import { ticketEmail } from "./emails";
+import { saleAlertEmail, ticketEmail } from "./emails";
 import { emailConfigured, sendEmail } from "./mailer";
 import { buildTicketsPdf } from "./ticket-pdf";
 import { posterBanner } from "./poster";
-import { site } from "./config";
+import { adminEmails, site } from "./config";
 
 export const MAX_EMAIL_ATTEMPTS = 5;
 
@@ -94,6 +94,66 @@ export async function sendTicketEmail(reference: string, opts: { force?: boolean
     } else {
       await q`UPDATE orders SET ticket_email_error = ${message.slice(0, 300)} WHERE reference = ${reference}`;
     }
+    return "failed";
+  }
+}
+
+/**
+ * Tell the event host and the ZedTix admins about a paid (or free) order, once.
+ * Claimed like the ticket email: released again only if no alert went out, so a later run retries.
+ */
+export async function sendSaleAlert(reference: string) {
+  if (!emailConfigured()) return "not_configured";
+  const claimed = await q<{ id: string }>`
+    UPDATE orders SET sale_alert_sent_at = now(), sale_alert_attempts = sale_alert_attempts + 1
+    WHERE reference = ${reference} AND status = 'paid' AND sale_alert_sent_at IS NULL
+      AND sale_alert_attempts < ${MAX_EMAIL_ATTEMPTS}
+    RETURNING id`;
+  if (!claimed[0]) return "skipped";
+  const orderId = claimed[0].id;
+
+  try {
+    const o = (await q<{
+      reference: string; buyer_name: string; buyer_phone: string; buyer_email: string | null;
+      subtotal: number; fee: number; total: number; event_id: string; title: string; starts_at: string;
+      organiser: string; organiser_email: string;
+    }>`
+      SELECT o.reference, o.buyer_name, o.buyer_phone, o.buyer_email, o.subtotal, o.fee, o.total,
+        e.id AS event_id, e.title, e.starts_at, u.name AS organiser, u.email AS organiser_email
+      FROM orders o JOIN events e ON e.id = o.event_id JOIN users u ON u.id = e.organiser_id
+      WHERE o.id = ${orderId}`)[0];
+    const [lines, totals] = await Promise.all([
+      q<{ name: string; qty: number; unit_price: number }>`
+        SELECT t.name, i.qty, i.unit_price FROM order_items i JOIN ticket_types t ON t.id = i.ticket_type_id
+        WHERE i.order_id = ${orderId} ORDER BY t.sort, t.price`,
+      q<{ sold: number; capacity: number; revenue: number }>`
+        SELECT
+          (SELECT count(*) FROM tickets k JOIN ticket_types t ON t.id = k.ticket_type_id WHERE t.event_id = ${o.event_id})::int AS sold,
+          (SELECT coalesce(sum(quantity), 0) FROM ticket_types WHERE event_id = ${o.event_id})::int AS capacity,
+          (SELECT coalesce(sum(subtotal), 0) FROM orders WHERE event_id = ${o.event_id} AND status = 'paid')::int AS revenue`,
+    ]);
+    const alert = {
+      ...o, eventId: o.event_id, lines,
+      soldTotal: totals[0].sold, capacity: totals[0].capacity, revenue: totals[0].revenue,
+    };
+
+    const host = o.organiser_email.trim().toLowerCase();
+    const admins = adminEmails().filter((a) => a !== host);
+    const jobs: Promise<unknown>[] = [];
+    const hostMail = saleAlertEmail(alert, "host");
+    jobs.push(sendEmail({ to: host, subject: hostMail.subject, html: hostMail.html, text: hostMail.text }));
+    if (admins.length) {
+      const adminMail = saleAlertEmail(alert, "admin");
+      jobs.push(sendEmail({ to: admins.join(", "), subject: adminMail.subject, html: adminMail.html, text: adminMail.text }));
+    }
+    const results = await Promise.allSettled(jobs);
+    const failed = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    for (const f of failed) console.error(`[email] sale alert for ${reference} failed:`, f.reason);
+    if (failed.length === results.length) throw failed[0].reason;
+    return "sent";
+  } catch (err) {
+    console.error(`[email] sale alert for ${reference} failed:`, err instanceof Error ? err.message : err);
+    await q`UPDATE orders SET sale_alert_sent_at = NULL WHERE id = ${orderId}`;
     return "failed";
   }
 }
