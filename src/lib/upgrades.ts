@@ -31,7 +31,7 @@ export async function upgradeOptions(orderId: string): Promise<{ tickets: Upgrad
       WHERE k.order_id = ${orderId} ORDER BY t.sort, k.created_at, k.code`,
     q<UpgradeTarget>`
       SELECT id, name, price, GREATEST(0, quantity - reserved)::int AS available
-      FROM ticket_types WHERE event_id = ${ev.id} ORDER BY price, sort`,
+      FROM ticket_types WHERE event_id = ${ev.id} AND on_sale ORDER BY price, sort`,
   ]);
   const cheapest = Math.min(...tickets.filter((t) => !t.busy).map((t) => t.price));
   const targets = types.filter((t) => t.price > cheapest && t.available > 0);

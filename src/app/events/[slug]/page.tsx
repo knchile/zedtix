@@ -36,7 +36,7 @@ async function load(slug: string, allowPreview = false) {
   }
   const tickets = await q<TicketOption>`
     SELECT id, name, price, GREATEST(0, quantity - reserved)::int AS available
-    FROM ticket_types WHERE event_id = ${ev.id} ORDER BY sort, price`;
+    FROM ticket_types WHERE event_id = ${ev.id} AND on_sale ORDER BY sort, price`;
   return { ev, tickets };
 }
 

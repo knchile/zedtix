@@ -11,7 +11,7 @@ async function upcoming(search: string): Promise<EventSummary[]> {
       SELECT e.slug, e.title, e.venue, e.city, e.starts_at, e.image_url,
              MIN(t.price) AS min_price,
              COALESCE(BOOL_AND(t.reserved >= t.quantity), false) AS sold_out
-      FROM events e LEFT JOIN ticket_types t ON t.event_id = e.id
+      FROM events e LEFT JOIN ticket_types t ON t.event_id = e.id AND t.on_sale
       WHERE e.status = 'published' AND e.starts_at > now() - interval '6 hours'
         AND (${search} = '' OR e.title ILIKE ${like} OR e.venue ILIKE ${like} OR e.city ILIKE ${like})
       GROUP BY e.id ORDER BY e.starts_at ASC LIMIT 48`;

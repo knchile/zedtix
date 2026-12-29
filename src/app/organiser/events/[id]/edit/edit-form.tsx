@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { updateEvent, type EventFormState } from "../../actions";
 
-export type EditTicket = { id: string; name: string; price: number; quantity: number; reserved: number; has_orders: boolean };
+export type EditTicket = { id: string; name: string; price: number; quantity: number; reserved: number; has_orders: boolean; on_sale: boolean };
 
 type Props = {
   event: { id: string; title: string; description: string; venue: string; city: string; startsAt: string };
@@ -58,6 +58,7 @@ export function EditEventForm({ event, tickets, live }: Props) {
         <h2 className="text-lg font-black">Tickets</h2>
         <p className="text-sm text-zinc-600">
           Price in kwacha (0 for free). A new price applies to new orders only. You can&apos;t set a quantity below what&apos;s already sold.
+          Sold out? Tick <strong>Stop selling &amp; hide</strong> to take a ticket type off the event page. Tickets already sold stay valid.
         </p>
         <div className="mt-4 space-y-3">
           <div className="grid grid-cols-[1fr_5.5rem_5.5rem] gap-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
@@ -76,6 +77,12 @@ export function EditEventForm({ event, tickets, live }: Props) {
                 </div>
                 <div className="mt-1 flex items-center justify-between text-xs text-zinc-500">
                   <span>{t.reserved > 0 ? `${t.reserved} sold or being paid for` : "None sold yet"}</span>
+                  {locked && (
+                    <label className="flex items-center gap-1.5 font-semibold text-red-700">
+                      <input type="checkbox" name="hideTicket" value={t.id} defaultChecked={!t.on_sale} />
+                      Stop selling &amp; hide
+                    </label>
+                  )}
                   {!locked && (
                     <label className="flex items-center gap-1.5 font-semibold text-red-700">
                       <input type="checkbox" name="removeTicket" value={t.id} checked={gone} onChange={() => toggleRemove(t.id)} />

@@ -184,8 +184,9 @@ export async function updateEvent(_p: EventFormState, form: FormData): Promise<E
   const rawPrices = form.getAll("ticketPrice").map((v) => String(v).trim());
   const qtys = form.getAll("ticketQty").map((v) => Math.round(Number(v)));
   const removeIds = new Set(form.getAll("removeTicket").map(String));
+  const hideIds = new Set(form.getAll("hideTicket").map(String));
 
-  type Line = { id: string | null; name: string; price: number; quantity: number };
+  type Line = { id: string | null; name: string; price: number; quantity: number; onSale: boolean };
   const keep: Line[] = [];
   for (let i = 0; i < names.length; i++) {
     const id = ids[i] || null;
@@ -202,7 +203,7 @@ export async function updateEvent(_p: EventFormState, form: FormData): Promise<E
     if (qtys[i] < held) {
       return { error: `"${names[i]}" already has ${held} tickets sold or being paid for, so it can't go below ${held}.` };
     }
-    keep.push({ id, name: names[i], price, quantity: qtys[i] });
+    keep.push({ id, name: names[i], price, quantity: qtys[i], onSale: !(id && hideIds.has(id)) });
   }
   for (const id of removeIds) {
     const t = byId.get(id);
@@ -211,6 +212,7 @@ export async function updateEvent(_p: EventFormState, form: FormData): Promise<E
     }
   }
   if (keep.length === 0) return { error: "Keep at least one ticket type." };
+  if (!keep.some((t) => t.onSale)) return { error: "Keep at least one ticket type on sale." };
   if (keep.length > 12) return { error: "Up to 12 ticket types per event." };
 
   await q`
@@ -223,7 +225,7 @@ export async function updateEvent(_p: EventFormState, form: FormData): Promise<E
   for (const [i, t] of keep.entries()) {
     if (t.id) {
       await q`
-        UPDATE ticket_types SET name = ${t.name}, price = ${t.price}, quantity = ${t.quantity}, sort = ${i}
+        UPDATE ticket_types SET name = ${t.name}, price = ${t.price}, quantity = ${t.quantity}, sort = ${i}, on_sale = ${t.onSale}
         WHERE id = ${t.id} AND event_id = ${ev.id} AND reserved <= ${t.quantity}`;
     } else {
       await q`INSERT INTO ticket_types (event_id, name, price, quantity, sort) VALUES (${ev.id}, ${t.name}, ${t.price}, ${t.quantity}, ${i})`;

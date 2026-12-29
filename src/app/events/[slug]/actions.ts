@@ -36,7 +36,7 @@ export async function createOrder(_prev: BuyState, form: FormData): Promise<BuyS
   if (!ev) return { error: "This event is no longer on sale." };
 
   const types = await q<{ id: string; name: string; price: number }>`
-    SELECT id, name, price FROM ticket_types WHERE event_id = ${ev.id}`;
+    SELECT id, name, price FROM ticket_types WHERE event_id = ${ev.id} AND on_sale`;
 
   const lines = types
     .map((t) => ({ ticketTypeId: t.id, qty: Math.floor(Number(form.get(`qty_${t.id}`) || 0)), price: t.price }))

@@ -24,7 +24,7 @@ export default async function EditEvent({ params }: { params: Promise<{ id: stri
   if (!canEditEvent(user, ev)) redirect(`/organiser/events/${ev.id}`);
 
   const tickets = await q<EditTicket>`
-    SELECT t.id, t.name, t.price, t.quantity, t.reserved,
+    SELECT t.id, t.name, t.price, t.quantity, t.reserved, t.on_sale,
       EXISTS (SELECT 1 FROM order_items i WHERE i.ticket_type_id = t.id) AS has_orders
     FROM ticket_types t WHERE t.event_id = ${ev.id} ORDER BY t.sort, t.price`;
 

@@ -131,3 +131,5 @@ CREATE TABLE IF NOT EXISTS upgrade_items (
 );
 CREATE INDEX IF NOT EXISTS upgrade_items_ticket_idx ON upgrade_items (ticket_id);
 CREATE INDEX IF NOT EXISTS orders_parent_idx ON orders (parent_order_id) WHERE parent_order_id IS NOT NULL;
+
+ALTER TABLE ticket_types ADD COLUMN IF NOT EXISTS on_sale boolean NOT NULL DEFAULT true;
