@@ -66,6 +66,8 @@ export async function recordPayout(form: FormData) {
   if (!UUID.test(eventId)) return;
   const amount = Math.round(Number(form.get("amount")));
   if (!(amount > 0 && amount <= 10_000_000)) return;
+  const deducted = Math.max(0, Math.round(Number(form.get("deducted") || 0)) || 0);
+  if (deducted > amount) return;
   const method = String(form.get("method") || "");
   if (!(PAYOUT_METHODS as readonly string[]).includes(method)) return;
   const reference = String(form.get("reference") || "").trim().slice(0, 100) || null;
@@ -75,8 +77,8 @@ export async function recordPayout(form: FormData) {
   const paidAt = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T12:00:00+02:00`) : new Date();
   if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > Date.now() + 86_400_000) return;
   await q`
-    INSERT INTO payouts (event_id, amount, method, reference, note, paid_at, recorded_by)
-    SELECT id, ${amount}, ${method}, ${reference}, ${note}, ${paidAt.toISOString()}, ${admin.id} FROM events WHERE id = ${eventId}`;
+    INSERT INTO payouts (event_id, amount, deducted, method, reference, note, paid_at, recorded_by)
+    SELECT id, ${amount}, ${deducted}, ${method}, ${reference}, ${note}, ${paidAt.toISOString()}, ${admin.id} FROM events WHERE id = ${eventId}`;
   refresh();
   revalidatePath(`/organiser/events/${eventId}`);
 }

@@ -9,7 +9,7 @@ import { statusMeta } from "@/lib/event-status";
 import { canEditEvent } from "@/lib/event-permissions";
 import { addTickets, resendTicketEmail, setPublished } from "../actions";
 import { PosterForm } from "./poster-form";
-import { PAYOUT_METHODS, payoutSummary, type Payout } from "@/lib/payouts";
+import { PAYOUT_FEE_PERCENT, PAYOUT_METHODS, payoutSummary, splitPayout, type Payout } from "@/lib/payouts";
 import { deletePayout, recordPayout } from "@/app/admin/actions";
 
 export const metadata: Metadata = { title: "Event sales", robots: { index: false } };
@@ -118,7 +118,7 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
         ))}
       </dl>
 
-      {(payout.earned > 0 || payout.paid > 0) && <Payouts eventId={ev.id} isAdmin={user.isAdmin} {...payout} />}
+      {(payout.earned > 0 || payout.paid > 0 || payout.deducted > 0) && <Payouts eventId={ev.id} isAdmin={user.isAdmin} {...payout} />}
 
       <PosterForm eventId={ev.id} uploads={uploadsEnabled()} current={ev.image_url} required={posterRequired} />
 
@@ -241,8 +241,9 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
   );
 }
 
-function Payouts({ eventId, isAdmin, earned, paid, balance, payouts }: { eventId: string; isAdmin: boolean; earned: number; paid: number; balance: number; payouts: Payout[] }) {
+function Payouts({ eventId, isAdmin, earned, paid, deducted, balance, payouts }: { eventId: string; isAdmin: boolean; earned: number; paid: number; deducted: number; balance: number; payouts: Payout[] }) {
   const settled = balance <= 0 && paid > 0;
+  const next = splitPayout(Math.max(0, balance));
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lusaka" });
   return (
     <section id="payouts" className="card mt-6 scroll-mt-24 p-5">
@@ -256,19 +257,23 @@ function Payouts({ eventId, isAdmin, earned, paid, balance, payouts }: { eventId
           <span className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-bold text-zinc-700">Not paid yet</span>
         )}
       </div>
-      <dl className="mt-3 grid grid-cols-3 gap-3 text-sm">
+      <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
         <div><dt className="text-zinc-500">Ticket money</dt><dd className="text-lg font-black">{kwacha(earned)}</dd></div>
+        <div><dt className="text-zinc-500">Processing fees</dt><dd className="text-lg font-black text-zinc-600">{deducted > 0 ? `− ${kwacha(deducted)}` : kwacha(0)}</dd></div>
         <div><dt className="text-zinc-500">Paid to you</dt><dd className="text-lg font-black text-green-700">{kwacha(paid)}</dd></div>
         <div><dt className="text-zinc-500">{balance < 0 ? "Overpaid" : "Still due"}</dt><dd className="text-lg font-black">{kwacha(Math.abs(balance))}</dd></div>
       </dl>
-      <p className="mt-1 text-xs text-zinc-500">Ticket money is what buyers paid for tickets. The ZedTix booking fee was paid by buyers on top and isn&apos;t taken from this.</p>
+      <p className="mt-1 text-xs text-zinc-500">
+        Ticket money is what buyers paid for tickets. Mobile-money processing fees ({PAYOUT_FEE_PERCENT}%) are deducted when we pay you out.
+      </p>
 
       {payouts.length > 0 && (
         <ul className="mt-4 divide-y divide-zinc-100 rounded-md border border-zinc-200 text-sm">
           {payouts.map((p) => (
             <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
               <div>
-                <p className="font-bold">{kwacha(p.amount)} <span className="font-normal text-zinc-600">via {p.method}</span></p>
+                <p className="font-bold">{kwacha(p.amount)} <span className="font-normal text-zinc-600">via {p.method}</span>
+                  {p.deducted > 0 && <span className="font-normal text-zinc-500"> · {kwacha(p.deducted)} processing fees deducted</span>}</p>
                 <p className="text-zinc-500">
                   {new Date(p.paid_at).toLocaleDateString("en-GB", { timeZone: "Africa/Lusaka", day: "numeric", month: "short", year: "numeric" })}
                   {p.reference && <> · Ref <span className="font-mono">{p.reference}</span></>}
@@ -290,9 +295,21 @@ function Payouts({ eventId, isAdmin, earned, paid, balance, payouts }: { eventId
         <form action={recordPayout} className="mt-4 rounded-md bg-zinc-50 p-4">
           <p className="text-sm font-bold">Record a payout <span className="font-normal text-zinc-500">(admins only)</span></p>
           <input type="hidden" name="eventId" value={eventId} />
-          <div className="mt-2 grid gap-2 sm:grid-cols-4">
-            <input className="input" name="amount" type="number" min={1} inputMode="numeric" required placeholder="Amount (K)"
-              defaultValue={balance > 0 ? balance : undefined} aria-label="Amount paid in kwacha" />
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <label className="text-xs font-semibold text-zinc-600">Amount sent (K)
+              <input className="input mt-1" name="amount" type="number" min={1} inputMode="numeric" required
+                defaultValue={next.send > 0 ? next.send : undefined} />
+            </label>
+            <label className="text-xs font-semibold text-zinc-600">Processing fees deducted (K)
+              <input className="input mt-1" name="deducted" type="number" min={0} inputMode="numeric" defaultValue={next.deducted} />
+            </label>
+          </div>
+          {balance > 0 && (
+            <p className="mt-1 text-xs text-zinc-500">
+              Filled in for the {kwacha(balance)} still due: send {kwacha(next.send)}, deduct {kwacha(next.deducted)} ({PAYOUT_FEE_PERCENT}%). Change them if you sent a different amount.
+            </p>
+          )}
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
             <select className="input" name="method" required aria-label="How it was paid" defaultValue="Airtel Money">
               {PAYOUT_METHODS.map((m) => <option key={m}>{m}</option>)}
             </select>

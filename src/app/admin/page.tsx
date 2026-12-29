@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Admin", robots: { index: false } };
 type Row = {
   id: string; title: string; starts_at: string; status: string;
   organiser: string; organiser_phone: string;
-  tickets: number; gross: number; fees: number; paid: number;
+  tickets: number; gross: number; fees: number; paid: number; deducted: number;
 };
 
 type ReviewRow = {
@@ -36,7 +36,8 @@ export default async function Admin() {
         COALESCE((SELECT count(*) FROM tickets k WHERE k.event_id = e.id), 0)::int AS tickets,
         COALESCE((SELECT sum(subtotal) FROM orders o WHERE o.event_id = e.id AND o.status = 'paid'), 0)::int AS gross,
         COALESCE((SELECT sum(fee) FROM orders o WHERE o.event_id = e.id AND o.status = 'paid'), 0)::int AS fees,
-        COALESCE((SELECT sum(amount) FROM payouts p WHERE p.event_id = e.id), 0)::int AS paid
+        COALESCE((SELECT sum(amount) FROM payouts p WHERE p.event_id = e.id), 0)::int AS paid,
+        COALESCE((SELECT sum(deducted) FROM payouts p WHERE p.event_id = e.id), 0)::int AS deducted
       FROM events e JOIN users u ON u.id = e.organiser_id
       ORDER BY e.starts_at DESC LIMIT 200`,
     // Events waiting for review, plus live events from organisers nobody has approved yet
@@ -61,14 +62,14 @@ export default async function Admin() {
     : [];
   const pending = review.filter((r) => r.status === "pending");
   const unvetted = review.filter((r) => r.status === "published");
-  const totals = rows.reduce((a, r) => ({ tickets: a.tickets + r.tickets, gross: a.gross + r.gross, fees: a.fees + r.fees, paid: a.paid + r.paid }), { tickets: 0, gross: 0, fees: 0, paid: 0 });
-  const owed = rows.reduce((a, r) => a + Math.max(0, r.gross - r.paid), 0);
+  const totals = rows.reduce((a, r) => ({ tickets: a.tickets + r.tickets, gross: a.gross + r.gross, fees: a.fees + r.fees, paid: a.paid + r.paid, deducted: a.deducted + r.deducted }), { tickets: 0, gross: 0, fees: 0, paid: 0, deducted: 0 });
+  const owed = rows.reduce((a, r) => a + Math.max(0, r.gross - r.paid - r.deducted), 0);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:py-12">
       <h1 className="text-3xl font-black tracking-tight">ZedTix admin</h1>
-      <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {[["Waiting for review", String(pending.length)], ["Tickets sold", String(totals.tickets)], ["Paid to organisers", kwacha(totals.paid)], ["Still owed to organisers", kwacha(owed)], ["ZedTix fees", kwacha(totals.fees)]].map(([k, v]) => (
+      <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {[["Waiting for review", String(pending.length)], ["Tickets sold", String(totals.tickets)], ["Paid to organisers", kwacha(totals.paid)], ["Still owed to organisers", kwacha(owed)], ["Booking fees (buyers)", kwacha(totals.fees)], ["Processing fees withheld", kwacha(totals.deducted)]].map(([k, v]) => (
           <div key={k} className="card p-4"><dt className="text-xs font-semibold uppercase text-zinc-500">{k}</dt><dd className="mt-1 text-2xl font-black">{v}</dd></div>
         ))}
       </dl>
@@ -113,7 +114,7 @@ export default async function Admin() {
                 <td className="p-3">{r.organiser}<br /><span className="text-zinc-500">{displayPhone(r.organiser_phone)}</span></td>
                 <td className="p-3">{r.tickets}</td>
                 <td className="p-3 font-semibold">{kwacha(r.gross)}</td>
-                <td className="p-3"><PayoutCell id={r.id} gross={r.gross} paid={r.paid} /></td>
+                <td className="p-3"><PayoutCell id={r.id} gross={r.gross} paid={r.paid} deducted={r.deducted} /></td>
                 <td className="p-3">{kwacha(r.fees)}</td>
               </tr>
             ))}
@@ -203,15 +204,18 @@ function ReviewCard({ r, types }: { r: ReviewRow; types: TypeRow[] }) {
   );
 }
 
-function PayoutCell({ id, gross, paid }: { id: string; gross: number; paid: number }) {
+function PayoutCell({ id, gross, paid, deducted }: { id: string; gross: number; paid: number; deducted: number }) {
   if (gross === 0 && paid === 0) return <span className="text-zinc-400">—</span>;
-  const due = gross - paid;
+  const due = gross - paid - deducted;
   const href = `/organiser/events/${id}#payouts`;
   if (due <= 0) {
     return (
-      <Link href={href} className="inline-block rounded-full bg-green-100 px-2.5 py-1 text-xs font-bold text-green-800 hover:underline">
-        ✓ Paid {kwacha(paid)}
-      </Link>
+      <>
+        <Link href={href} className="inline-block rounded-full bg-green-100 px-2.5 py-1 text-xs font-bold text-green-800 hover:underline">
+          ✓ Paid {kwacha(paid)}
+        </Link>
+        {deducted > 0 && <span className="mt-0.5 block text-xs text-zinc-500">{kwacha(deducted)} fees deducted</span>}
+      </>
     );
   }
   return (
