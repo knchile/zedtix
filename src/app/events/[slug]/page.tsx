@@ -142,6 +142,12 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <BuyForm eventId={ev.id} tickets={tickets} feePercent={FEE_PERCENT} defaults={buyer ? { name: buyer.name, email: buyer.email, phone: buyer.phone ? displayPhone(buyer.phone) : "" } : undefined} />
             )}
           </div>
+          {!preview && new Set(tickets.map((t) => t.price)).size > 1 && (
+            <p className="mt-3 px-1 text-sm text-zinc-600">
+              <strong>Already have a ticket?</strong> Upgrade it and pay only the difference: open the ticket link in your
+              ZedTix email and tap <em>Upgrade</em>.
+            </p>
+          )}
         </aside>
       </div>
     </div>

@@ -111,4 +111,23 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
   used_at     timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS auth_tokens_user_idx ON auth_tokens (user_id, purpose, created_at)
+CREATE INDEX IF NOT EXISTS auth_tokens_user_idx ON auth_tokens (user_id, purpose, created_at);
+
+-- Ticket upgrades (Dec 2026). An upgrade is its own small order: the buyer pays the price
+-- difference (plus fee) and, once paid, the listed tickets move to the dearer type, keeping
+-- their codes. order_items holds the target type so the usual hold/release logic covers it.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'purchase';
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_kind_check;
+ALTER TABLE orders ADD CONSTRAINT orders_kind_check CHECK (kind IN ('purchase', 'upgrade'));
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS parent_order_id uuid REFERENCES orders(id) ON DELETE CASCADE;
+CREATE TABLE IF NOT EXISTS upgrade_items (
+  order_id     uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  ticket_id    uuid NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  from_type_id uuid NOT NULL REFERENCES ticket_types(id) ON DELETE CASCADE,
+  to_type_id   uuid NOT NULL REFERENCES ticket_types(id) ON DELETE CASCADE,
+  price_diff   integer NOT NULL CHECK (price_diff > 0),
+  applied_at   timestamptz,
+  PRIMARY KEY (order_id, ticket_id)
+);
+CREATE INDEX IF NOT EXISTS upgrade_items_ticket_idx ON upgrade_items (ticket_id);
+CREATE INDEX IF NOT EXISTS orders_parent_idx ON orders (parent_order_id) WHERE parent_order_id IS NOT NULL;

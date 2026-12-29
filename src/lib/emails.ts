@@ -52,15 +52,24 @@ export type EmailOrder = {
   venue: string;
   city: string;
   starts_at: string;
+  kind?: string;
 };
 export type EmailTicket = { code: string; type: string; cid: string };
 
-export function ticketEmail(order: EmailOrder, tickets: EmailTicket[], opts: { bannerCid?: string | null } = {}) {
+export function ticketEmail(
+  order: EmailOrder,
+  tickets: EmailTicket[],
+  opts: { bannerCid?: string | null; upgrade?: { name: string; from: number } | null } = {}
+) {
   const first = order.buyer_name.trim().split(/\s+/)[0] || "there";
   const url = `${site.url}/orders/${order.reference}`;
   const when = eventDate(order.starts_at);
   const n = tickets.length;
-  const subject = `Your ${n === 1 ? "ticket" : `${n} tickets`} for ${order.title}`;
+  const upgrade = order.kind === "upgrade";
+  const newType = tickets[0]?.type ?? "";
+  const subject = upgrade
+    ? `Upgraded to ${newType}: ${order.title}`
+    : `Your ${n === 1 ? "ticket" : `${n} tickets`} for ${order.title}`;
 
   const cards = tickets
     .map(
@@ -73,16 +82,19 @@ export function ticketEmail(order: EmailOrder, tickets: EmailTicket[], opts: { b
     )
     .join("");
 
-  const body = `<p style="margin:0 0 4px;font-size:13px;font-weight:bold;color:#157a00;text-transform:uppercase;letter-spacing:1px;">${order.total === 0 ? "Booking confirmed" : "Payment received"}</p>
-<h1 style="margin:0 0 12px;${FONT}font-size:24px;line-height:1.25;color:#0a0d0b;">You're in, ${esc(first)}!</h1>
+  const body = `<p style="margin:0 0 4px;font-size:13px;font-weight:bold;color:#157a00;text-transform:uppercase;letter-spacing:1px;">${upgrade ? "Upgrade confirmed" : order.total === 0 ? "Booking confirmed" : "Payment received"}</p>
+<h1 style="margin:0 0 12px;${FONT}font-size:24px;line-height:1.25;color:#0a0d0b;">${upgrade ? `You're ${esc(newType)} now, ${esc(first)}!` : `You're in, ${esc(first)}!`}</h1>
 <p style="margin:0 0 4px;font-size:17px;font-weight:bold;">${esc(order.title)}</p>
 <p style="margin:0;color:#52525b;">${esc(when)}<br>${esc(order.venue)}, ${esc(order.city)}</p>
-<p style="margin:16px 0 0;">Your ${n === 1 ? "ticket is" : "tickets are"} attached as a PDF. Show the QR code at the door, on your phone or printed. Each ticket lets one person in once.</p>
+<p style="margin:16px 0 0;">${upgrade
+    ? `${n === 1 ? "Your ticket keeps its QR code" : "Your tickets keep their QR codes"} and now ${n === 1 ? "shows" : "show"} <strong>${esc(newType)}</strong> when scanned. The updated ${n === 1 ? "ticket is" : "tickets are"} attached as a PDF.`
+    : `Your ${n === 1 ? "ticket is" : "tickets are"} attached as a PDF. Show the QR code at the door, on your phone or printed. Each ticket lets one person in once.`}</p>
 ${cards}
 ${button(url, "View tickets online")}
+${opts.upgrade ? `<p style="margin:16px 0 0;padding:12px 14px;background:#fff1e0;border-radius:8px;">Want <strong>${esc(opts.upgrade.name)}</strong>? Upgrade from just <strong>${esc(kwacha(opts.upgrade.from))}</strong> more per ticket and keep the same QR code. <a href="${esc(url)}#upgrade" style="color:#a85400;font-weight:bold;">Upgrade now</a></p>` : ""}
 <p style="margin:16px 0 0;font-size:13px;color:#71717a;">Order ${esc(order.reference)}${order.total > 0 ? ` · Paid ${esc(kwacha(order.total))}` : ""}. Keep this email so you can find your tickets later.</p>`;
 
-  const text = `You're in, ${first}!
+  const text = `${upgrade ? `You're ${newType} now, ${first}!` : `You're in, ${first}!`}
 
 ${order.title}
 ${when}
@@ -92,7 +104,7 @@ ${tickets.map((t, i) => `Ticket ${i + 1} of ${n} (${t.type}): ${t.code}`).join("
 
 Your tickets are attached as a PDF. Show the QR code at the door.
 View them online: ${url}
-
+${opts.upgrade ? `\nWant ${opts.upgrade.name}? Upgrade from ${kwacha(opts.upgrade.from)} more per ticket: ${url}#upgrade\n` : ""}
 Order ${order.reference}
 ZedTix, zedtix.com`;
 
@@ -144,6 +156,7 @@ export type SaleAlert = {
   soldTotal: number;
   capacity: number;
   revenue: number;
+  kind?: string;
   eventId: string;
 };
 
@@ -155,17 +168,23 @@ export function saleAlertEmail(s: SaleAlert, audience: "host" | "admin") {
   const n = s.lines.reduce((a, l) => a + l.qty, 0);
   const what = s.lines.map((l) => `${l.qty} × ${l.name}`).join(", ");
   const free = s.total === 0;
-  const subject = audience === "host"
-    ? `🎟️ You sold ${n === 1 ? "a ticket" : `${n} tickets`}: ${s.title}`
-    : `[ZedTix sale] ${what} for ${s.title}${free ? " (free)" : ` · ${kwacha(s.total)}`}`;
+  const upgrade = s.kind === "upgrade";
+  const to = s.lines[0]?.name ?? "";
+  const subject = upgrade
+    ? audience === "host"
+      ? `⬆️ ${n === 1 ? "A ticket was" : `${n} tickets were`} upgraded to ${to}: ${s.title}`
+      : `[ZedTix upgrade] ${n} × ${to} for ${s.title} · ${kwacha(s.total)}`
+    : audience === "host"
+      ? `🎟️ You sold ${n === 1 ? "a ticket" : `${n} tickets`}: ${s.title}`
+      : `[ZedTix sale] ${what} for ${s.title}${free ? " (free)" : ` · ${kwacha(s.total)}`}`;
   const link = audience === "host" ? `${site.url}/organiser/events/${s.eventId}` : `${site.url}/admin`;
   const left = Math.max(0, s.capacity - s.soldTotal);
   const row = (k: string, v: string) =>
     `<tr><td style="padding:6px 0;color:#71717a;width:42%;">${esc(k)}</td><td style="padding:6px 0;font-weight:bold;">${esc(v)}</td></tr>`;
 
   const rows = [
-    row("Tickets", what),
-    row(free ? "Price" : "Ticket value", free ? "Free" : kwacha(s.subtotal)),
+    row(upgrade ? "Upgrade" : "Tickets", upgrade ? `${n} × to ${to}` : what),
+    row(free ? "Price" : upgrade ? "Price difference" : "Ticket value", free ? "Free" : kwacha(s.subtotal)),
     ...(audience === "admin" && !free ? [row("Booking fee (ZedTix)", kwacha(s.fee)), row("Buyer paid", kwacha(s.total))] : []),
     row("Buyer", s.buyer_name),
     row("Phone", s.buyer_phone),
@@ -174,18 +193,18 @@ export function saleAlertEmail(s: SaleAlert, audience: "host" | "admin") {
     ...(audience === "admin" ? [row("Host", s.organiser)] : []),
   ].join("");
 
-  const body = `<p style="margin:0 0 4px;font-size:13px;font-weight:bold;color:#157a00;text-transform:uppercase;letter-spacing:1px;">${free ? "New booking" : "New sale"}</p>
-<h1 style="margin:0 0 12px;${FONT}font-size:22px;line-height:1.25;color:#0a0d0b;">${esc(what)}</h1>
+  const body = `<p style="margin:0 0 4px;font-size:13px;font-weight:bold;color:#157a00;text-transform:uppercase;letter-spacing:1px;">${upgrade ? "Ticket upgrade" : free ? "New booking" : "New sale"}</p>
+<h1 style="margin:0 0 12px;${FONT}font-size:22px;line-height:1.25;color:#0a0d0b;">${esc(upgrade ? `${n} × upgraded to ${to}` : what)}</h1>
 <p style="margin:0 0 4px;font-size:17px;font-weight:bold;">${esc(s.title)}</p>
 <p style="margin:0 0 12px;color:#52525b;">${esc(eventDate(s.starts_at))}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${FONT}font-size:15px;border-top:1px solid #e4e4e7;">${rows}</table>
 <p style="margin:16px 0 0;padding:12px 14px;background:#f0f7ee;border-radius:8px;">So far: <strong>${s.soldTotal}</strong> of ${s.capacity} tickets sold${s.revenue > 0 ? `, <strong>${esc(kwacha(s.revenue))}</strong> in ticket sales` : ""}. ${left} left.</p>
 ${button(link, audience === "host" ? "See all sales" : "Open admin")}`;
 
-  const text = `${free ? "New booking" : "New sale"}: ${what}
+  const text = `${upgrade ? "Ticket upgrade" : free ? "New booking" : "New sale"}: ${upgrade ? `${n} × upgraded to ${to}` : what}
 ${s.title}, ${eventDate(s.starts_at)}
 
-${free ? "Free" : `Ticket value: ${kwacha(s.subtotal)}`}${audience === "admin" && !free ? `\nBooking fee: ${kwacha(s.fee)}\nBuyer paid: ${kwacha(s.total)}` : ""}
+${free ? "Free" : `${upgrade ? "Price difference" : "Ticket value"}: ${kwacha(s.subtotal)}`}${audience === "admin" && !free ? `\nBooking fee: ${kwacha(s.fee)}\nBuyer paid: ${kwacha(s.total)}` : ""}
 Buyer: ${s.buyer_name}, ${s.buyer_phone}${s.buyer_email ? `, ${s.buyer_email}` : ""}
 Order: ${s.reference}${audience === "admin" ? `\nHost: ${s.organiser}` : ""}
 

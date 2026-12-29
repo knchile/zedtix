@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Event sales", robots: { index: false
 
 type Ev = { id: string; organiser_id: string; title: string; slug: string; status: string; starts_at: string; venue: string; city: string; image_url: string | null; review_note: string | null };
 type TT = { id: string; name: string; price: number; quantity: number; sold: number; checked_in: number };
-type O = { reference: string; buyer_name: string; buyer_phone: string; buyer_email: string | null; subtotal: number; status: string; created_at: string; qty: number; emailed: string | null; email_error: string | null };
+type O = { reference: string; buyer_name: string; buyer_phone: string; buyer_email: string | null; subtotal: number; status: string; created_at: string; qty: number; emailed: string | null; email_error: string | null; kind: string; upgrade_to: string | null };
 
 export default async function EventAdmin({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ poster?: string; saved?: string }> }) {
   const user = await requireUser();
@@ -33,7 +33,8 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
         (SELECT count(*) FROM tickets k WHERE k.ticket_type_id = t.id AND k.checked_in_at IS NOT NULL)::int AS checked_in
       FROM ticket_types t WHERE t.event_id = ${ev.id} ORDER BY t.sort`,
     q<O>`
-      SELECT o.reference, o.buyer_name, o.buyer_phone, o.buyer_email, o.subtotal, o.status, o.created_at,
+      SELECT o.reference, o.buyer_name, o.buyer_phone, o.buyer_email, o.subtotal, o.status, o.created_at, o.kind,
+        (SELECT t.name FROM order_items i JOIN ticket_types t ON t.id = i.ticket_type_id WHERE i.order_id = o.id LIMIT 1) AS upgrade_to,
         o.ticket_email_sent_at AS emailed, o.ticket_email_error AS email_error,
         (SELECT COALESCE(sum(qty), 0) FROM order_items i WHERE i.order_id = o.id)::int AS qty
       FROM orders o WHERE o.event_id = ${ev.id} AND o.status IN ('paid', 'pending')
@@ -191,7 +192,10 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
                   <tr key={o.reference} className="border-t border-zinc-100">
                     <td className="p-3 font-semibold">{o.buyer_name}</td>
                     <td className="p-3 whitespace-nowrap">{displayPhone(o.buyer_phone)}</td>
-                    <td className="p-3">{o.qty}</td>
+                    <td className="p-3">
+                      {o.qty}
+                      {o.kind === "upgrade" && <span className="ml-1 rounded bg-sun-100 px-1.5 py-0.5 text-xs font-bold text-sun-700">⬆ {o.upgrade_to}</span>}
+                    </td>
                     <td className="p-3">{kwacha(o.subtotal)}</td>
                     <td className="p-3">
                       <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${o.status === "paid" ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>

@@ -4,10 +4,12 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { q } from "@/lib/db";
 import { displayPhone, eventDate, kwacha } from "@/lib/format";
-import { site } from "@/lib/config";
+import { FEE_PERCENT, site } from "@/lib/config";
 import { QR } from "@/components/qr";
 import { StatusPoller } from "./status-poller";
 import { currentUser } from "@/lib/auth";
+import { upgradeOptions } from "@/lib/upgrades";
+import { UpgradeForm } from "./upgrade-form";
 
 function maskEmail(e: string) {
   const [u, d] = e.split("@");
@@ -26,6 +28,8 @@ type Order = {
   buyer_email: string | null;
   total: number;
   provider_msg: string | null;
+  kind: string;
+  parent_reference: string | null;
   title: string;
   slug: string;
   venue: string;
@@ -38,17 +42,27 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
   const { reference } = await params;
   const order = (await q<Order>`
     SELECT o.id, o.reference, o.status, o.buyer_name, o.buyer_phone, o.buyer_email, o.total, o.provider_msg,
-           e.title, e.slug, e.venue, e.city, e.starts_at
-    FROM orders o JOIN events e ON e.id = o.event_id WHERE o.reference = ${reference}`)[0];
+           o.kind, p.reference AS parent_reference, e.title, e.slug, e.venue, e.city, e.starts_at
+    FROM orders o JOIN events e ON e.id = o.event_id LEFT JOIN orders p ON p.id = o.parent_order_id
+    WHERE o.reference = ${reference}`)[0];
   if (!order) notFound();
+  const isUpgrade = order.kind === "upgrade";
 
+  type Tk = { code: string; type: string; checked_in_at: string | null };
   const tickets =
-    order.status === "paid"
-      ? await q<{ code: string; type: string; checked_in_at: string | null }>`
-          SELECT k.code, t.name AS type, k.checked_in_at
-          FROM tickets k JOIN ticket_types t ON t.id = k.ticket_type_id
-          WHERE k.order_id = ${order.id} ORDER BY t.sort, k.created_at`
-      : [];
+    order.status !== "paid"
+      ? []
+      : isUpgrade
+        ? await q<Tk>`
+            SELECT k.code, t.name AS type, k.checked_in_at
+            FROM upgrade_items u JOIN tickets k ON k.id = u.ticket_id JOIN ticket_types t ON t.id = k.ticket_type_id
+            WHERE u.order_id = ${order.id} AND u.applied_at IS NOT NULL ORDER BY k.created_at, k.code`
+        : await q<Tk>`
+            SELECT k.code, t.name AS type, k.checked_in_at
+            FROM tickets k JOIN ticket_types t ON t.id = k.ticket_type_id
+            WHERE k.order_id = ${order.id} ORDER BY t.sort, k.created_at`;
+  const upgrade = order.status === "paid" && !isUpgrade ? await upgradeOptions(order.id) : null;
+  const backToOrder = order.parent_reference ? `/orders/${order.parent_reference}` : `/events/${order.slug}`;
 
   const pageUrl = `${site.url}/orders/${order.reference}`;
   const user = order.status === "paid" ? await currentUser().catch(() => null) : null;
@@ -64,7 +78,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
           <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-zinc-200 border-t-brand-600" aria-hidden="true" />
           <h2 className="mt-4 text-xl font-black">Approve the payment on your phone</h2>
           <p className="mt-2 text-zinc-600">
-            We&apos;ve sent a {kwacha(order.total)} mobile money prompt to <strong>{displayPhone(order.buyer_phone)}</strong>.
+            {isUpgrade && <>This pays for your upgrade. </>}We&apos;ve sent a {kwacha(order.total)} mobile money prompt to <strong>{displayPhone(order.buyer_phone)}</strong>.
             Enter your PIN to approve it. Your tickets will appear here automatically.
           </p>
           <StatusPoller reference={order.reference} />
@@ -75,16 +89,24 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
         <div className="card mt-6 p-6 text-center">
           <h2 className="text-xl font-black">Payment not completed</h2>
           <p className="mt-2 text-zinc-600">
-            {order.provider_msg || "The payment was not approved in time."} No money was taken for these tickets.
+            {order.provider_msg || "The payment was not approved in time."}{" "}
+            {isUpgrade ? "No money was taken, and your tickets are unchanged." : "No money was taken for these tickets."}
           </p>
-          <Link href={`/events/${order.slug}`} className="btn-primary mt-5">Try again</Link>
+          <Link href={isUpgrade ? `${backToOrder}#upgrade` : backToOrder} className="btn-primary mt-5">Try again</Link>
         </div>
       )}
 
       {order.status === "paid" && (
         <>
           <div className="mt-6 rounded-2xl bg-green-50 p-4 text-green-900">
-            <p className="font-bold">{order.total === 0 ? "Booked." : "Payment received."} You&apos;re in, {order.buyer_name.split(" ")[0]}!</p>
+            <p className="font-bold">
+              {isUpgrade
+                ? <>Upgrade done. {tickets.length === 1 ? "This ticket is" : "These tickets are"} now {tickets[0]?.type ?? "upgraded"}, {order.buyer_name.split(" ")[0]}!</>
+                : <>{order.total === 0 ? "Booked." : "Payment received."} You&apos;re in, {order.buyer_name.split(" ")[0]}!</>}
+            </p>
+            {isUpgrade && (
+              <p className="mt-1 text-sm">Same QR codes as before: they now show {tickets[0]?.type ?? "the new type"} when scanned at the door.</p>
+            )}
             <p className="mt-1 text-sm">
               {order.buyer_email
                 ? <>We&apos;re emailing your tickets to <strong>{maskEmail(order.buyer_email)}</strong> as a PDF. Show the QR code at the door.</>
@@ -104,6 +126,9 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
               </a>
             </div>
           </div>
+          {isUpgrade && order.parent_reference && (
+            <Link href={backToOrder} className="mt-3 inline-block text-sm font-semibold text-brand-600">← All tickets in your original order</Link>
+          )}
           {!user && (
             <p className="mt-3 text-sm text-zinc-600">
               Keep all your tickets in one place:{" "}
@@ -136,6 +161,15 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
               </li>
             ))}
           </ul>
+          {upgrade && upgrade.targets.length > 0 && (
+            <UpgradeForm
+              reference={order.reference}
+              tickets={upgrade.tickets.map(({ code, typeName, price, busy }) => ({ code, typeName, price, busy }))}
+              targets={upgrade.targets}
+              phone={order.buyer_phone.replace(/^260/, "0")}
+              feePercent={FEE_PERCENT}
+            />
+          )}
         </>
       )}
 
