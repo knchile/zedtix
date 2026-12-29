@@ -9,7 +9,7 @@ import { logout } from "./actions";
 
 export const metadata: Metadata = { title: "My events", robots: { index: false } };
 
-type Row = { id: string; title: string; slug: string; status: string; starts_at: string; sold: number; revenue: number; capacity: number };
+type Row = { id: string; title: string; slug: string; status: string; starts_at: string; sold: number; revenue: number; capacity: number; paid: number };
 
 function ScanIcon() {
   return (
@@ -25,7 +25,8 @@ export default async function Dashboard() {
     SELECT e.id, e.title, e.slug, e.status, e.starts_at,
       COALESCE((SELECT count(*) FROM tickets k WHERE k.event_id = e.id), 0)::int AS sold,
       COALESCE((SELECT sum(subtotal) FROM orders o WHERE o.event_id = e.id AND o.status = 'paid'), 0)::int AS revenue,
-      COALESCE((SELECT sum(quantity) FROM ticket_types t WHERE t.event_id = e.id), 0)::int AS capacity
+      COALESCE((SELECT sum(quantity) FROM ticket_types t WHERE t.event_id = e.id), 0)::int AS capacity,
+      COALESCE((SELECT sum(amount) FROM payouts p WHERE p.event_id = e.id), 0)::int AS paid
     FROM events e WHERE e.organiser_id = ${user.id} ORDER BY e.starts_at DESC`;
 
   return (
@@ -58,6 +59,11 @@ export default async function Dashboard() {
                 <div className="flex items-center gap-5 text-sm">
                   <span><strong>{e.sold}</strong>/{e.capacity} sold</span>
                   <span className="font-bold">{kwacha(e.revenue)}</span>
+                  {e.paid > 0 && (
+                    e.paid >= e.revenue
+                      ? <span className="rounded-full bg-green-100 px-2.5 py-1 text-xs font-bold text-green-800">✓ Paid out</span>
+                      : <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">{kwacha(e.revenue - e.paid)} due</span>
+                  )}
                   <StatusBadge status={e.status} />
                 </div>
               </Link>

@@ -9,6 +9,8 @@ import { statusMeta } from "@/lib/event-status";
 import { canEditEvent } from "@/lib/event-permissions";
 import { addTickets, resendTicketEmail, setPublished } from "../actions";
 import { PosterForm } from "./poster-form";
+import { PAYOUT_METHODS, payoutSummary, type Payout } from "@/lib/payouts";
+import { deletePayout, recordPayout } from "@/app/admin/actions";
 
 export const metadata: Metadata = { title: "Event sales", robots: { index: false } };
 
@@ -26,7 +28,7 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
   const ev = (await q<Ev>`SELECT id, organiser_id, title, slug, status, starts_at, venue, city, image_url, review_note FROM events WHERE id = ${id}`)[0];
   if (!ev || (ev.organiser_id !== user.id && !user.isAdmin)) notFound();
 
-  const [types, orders] = await Promise.all([
+  const [types, orders, payout] = await Promise.all([
     q<TT>`
       SELECT t.id, t.name, t.price, t.quantity,
         (SELECT count(*) FROM tickets k WHERE k.ticket_type_id = t.id)::int AS sold,
@@ -39,6 +41,7 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
         (SELECT COALESCE(sum(qty), 0) FROM order_items i WHERE i.order_id = o.id)::int AS qty
       FROM orders o WHERE o.event_id = ${ev.id} AND o.status IN ('paid', 'pending')
       ORDER BY o.created_at DESC LIMIT 200`,
+    payoutSummary(ev.id),
   ]);
 
   const sold = types.reduce((a, t) => a + t.sold, 0);
@@ -114,6 +117,8 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
           </div>
         ))}
       </dl>
+
+      {(payout.earned > 0 || payout.paid > 0) && <Payouts eventId={ev.id} isAdmin={user.isAdmin} {...payout} />}
 
       <PosterForm eventId={ev.id} uploads={uploadsEnabled()} current={ev.image_url} required={posterRequired} />
 
@@ -233,5 +238,71 @@ export default async function EventAdmin({ params, searchParams }: { params: Pro
         )}
       </section>
     </div>
+  );
+}
+
+function Payouts({ eventId, isAdmin, earned, paid, balance, payouts }: { eventId: string; isAdmin: boolean; earned: number; paid: number; balance: number; payouts: Payout[] }) {
+  const settled = balance <= 0 && paid > 0;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lusaka" });
+  return (
+    <section id="payouts" className="card mt-6 scroll-mt-24 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-black">Payouts</h2>
+        {settled ? (
+          <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">✓ Paid in full</span>
+        ) : paid > 0 ? (
+          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">Part paid</span>
+        ) : (
+          <span className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-bold text-zinc-700">Not paid yet</span>
+        )}
+      </div>
+      <dl className="mt-3 grid grid-cols-3 gap-3 text-sm">
+        <div><dt className="text-zinc-500">Ticket money</dt><dd className="text-lg font-black">{kwacha(earned)}</dd></div>
+        <div><dt className="text-zinc-500">Paid to you</dt><dd className="text-lg font-black text-green-700">{kwacha(paid)}</dd></div>
+        <div><dt className="text-zinc-500">{balance < 0 ? "Overpaid" : "Still due"}</dt><dd className="text-lg font-black">{kwacha(Math.abs(balance))}</dd></div>
+      </dl>
+      <p className="mt-1 text-xs text-zinc-500">Ticket money is what buyers paid for tickets. The ZedTix booking fee was paid by buyers on top and isn&apos;t taken from this.</p>
+
+      {payouts.length > 0 && (
+        <ul className="mt-4 divide-y divide-zinc-100 rounded-md border border-zinc-200 text-sm">
+          {payouts.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+              <div>
+                <p className="font-bold">{kwacha(p.amount)} <span className="font-normal text-zinc-600">via {p.method}</span></p>
+                <p className="text-zinc-500">
+                  {new Date(p.paid_at).toLocaleDateString("en-GB", { timeZone: "Africa/Lusaka", day: "numeric", month: "short", year: "numeric" })}
+                  {p.reference && <> · Ref <span className="font-mono">{p.reference}</span></>}
+                  {p.note && <> · {p.note}</>}
+                </p>
+              </div>
+              {isAdmin && (
+                <form action={deletePayout}>
+                  <input type="hidden" name="payoutId" value={p.id} />
+                  <button className="text-xs font-semibold text-red-700 hover:underline">Remove</button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {isAdmin && (
+        <form action={recordPayout} className="mt-4 rounded-md bg-zinc-50 p-4">
+          <p className="text-sm font-bold">Record a payout <span className="font-normal text-zinc-500">(admins only)</span></p>
+          <input type="hidden" name="eventId" value={eventId} />
+          <div className="mt-2 grid gap-2 sm:grid-cols-4">
+            <input className="input" name="amount" type="number" min={1} inputMode="numeric" required placeholder="Amount (K)"
+              defaultValue={balance > 0 ? balance : undefined} aria-label="Amount paid in kwacha" />
+            <select className="input" name="method" required aria-label="How it was paid" defaultValue="Airtel Money">
+              {PAYOUT_METHODS.map((m) => <option key={m}>{m}</option>)}
+            </select>
+            <input className="input" name="paidOn" type="date" max={today} defaultValue={today} aria-label="Date paid" />
+            <input className="input" name="reference" maxLength={100} placeholder="Transaction ref" aria-label="Transaction reference" />
+          </div>
+          <input className="input mt-2" name="note" maxLength={300} placeholder="Note (optional), e.g. cashed out of Lipila, paid to Chanda" aria-label="Note" />
+          <button className="btn-primary mt-3 px-4 py-2 text-sm">Save payout</button>
+        </form>
+      )}
+    </section>
   );
 }

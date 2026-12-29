@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Admin", robots: { index: false } };
 type Row = {
   id: string; title: string; starts_at: string; status: string;
   organiser: string; organiser_phone: string;
-  tickets: number; gross: number; fees: number;
+  tickets: number; gross: number; fees: number; paid: number;
 };
 
 type ReviewRow = {
@@ -35,7 +35,8 @@ export default async function Admin() {
       SELECT e.id, e.title, e.starts_at, e.status, u.name AS organiser, u.phone AS organiser_phone,
         COALESCE((SELECT count(*) FROM tickets k WHERE k.event_id = e.id), 0)::int AS tickets,
         COALESCE((SELECT sum(subtotal) FROM orders o WHERE o.event_id = e.id AND o.status = 'paid'), 0)::int AS gross,
-        COALESCE((SELECT sum(fee) FROM orders o WHERE o.event_id = e.id AND o.status = 'paid'), 0)::int AS fees
+        COALESCE((SELECT sum(fee) FROM orders o WHERE o.event_id = e.id AND o.status = 'paid'), 0)::int AS fees,
+        COALESCE((SELECT sum(amount) FROM payouts p WHERE p.event_id = e.id), 0)::int AS paid
       FROM events e JOIN users u ON u.id = e.organiser_id
       ORDER BY e.starts_at DESC LIMIT 200`,
     // Events waiting for review, plus live events from organisers nobody has approved yet
@@ -60,13 +61,14 @@ export default async function Admin() {
     : [];
   const pending = review.filter((r) => r.status === "pending");
   const unvetted = review.filter((r) => r.status === "published");
-  const totals = rows.reduce((a, r) => ({ tickets: a.tickets + r.tickets, gross: a.gross + r.gross, fees: a.fees + r.fees }), { tickets: 0, gross: 0, fees: 0 });
+  const totals = rows.reduce((a, r) => ({ tickets: a.tickets + r.tickets, gross: a.gross + r.gross, fees: a.fees + r.fees, paid: a.paid + r.paid }), { tickets: 0, gross: 0, fees: 0, paid: 0 });
+  const owed = rows.reduce((a, r) => a + Math.max(0, r.gross - r.paid), 0);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:py-12">
       <h1 className="text-3xl font-black tracking-tight">ZedTix admin</h1>
-      <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[["Waiting for review", String(pending.length)], ["Tickets sold", String(totals.tickets)], ["Owed to organisers", kwacha(totals.gross)], ["ZedTix fees", kwacha(totals.fees)]].map(([k, v]) => (
+      <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {[["Waiting for review", String(pending.length)], ["Tickets sold", String(totals.tickets)], ["Paid to organisers", kwacha(totals.paid)], ["Still owed to organisers", kwacha(owed)], ["ZedTix fees", kwacha(totals.fees)]].map(([k, v]) => (
           <div key={k} className="card p-4"><dt className="text-xs font-semibold uppercase text-zinc-500">{k}</dt><dd className="mt-1 text-2xl font-black">{v}</dd></div>
         ))}
       </dl>
@@ -101,7 +103,7 @@ export default async function Admin() {
       <div className="card mt-3 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
-            <tr><th className="p-3">Event</th><th className="p-3">Status</th><th className="p-3">Organiser</th><th className="p-3">Tickets</th><th className="p-3">Payout due</th><th className="p-3">Fees</th></tr>
+            <tr><th className="p-3">Event</th><th className="p-3">Status</th><th className="p-3">Organiser</th><th className="p-3">Tickets</th><th className="p-3">Ticket money</th><th className="p-3">Payout</th><th className="p-3">Fees</th></tr>
           </thead>
           <tbody>
             {rows.map((r) => (
@@ -111,6 +113,7 @@ export default async function Admin() {
                 <td className="p-3">{r.organiser}<br /><span className="text-zinc-500">{displayPhone(r.organiser_phone)}</span></td>
                 <td className="p-3">{r.tickets}</td>
                 <td className="p-3 font-semibold">{kwacha(r.gross)}</td>
+                <td className="p-3"><PayoutCell id={r.id} gross={r.gross} paid={r.paid} /></td>
                 <td className="p-3">{kwacha(r.fees)}</td>
               </tr>
             ))}
@@ -197,5 +200,25 @@ function ReviewCard({ r, types }: { r: ReviewRow; types: TypeRow[] }) {
         </form>
       </div>
     </article>
+  );
+}
+
+function PayoutCell({ id, gross, paid }: { id: string; gross: number; paid: number }) {
+  if (gross === 0 && paid === 0) return <span className="text-zinc-400">—</span>;
+  const due = gross - paid;
+  const href = `/organiser/events/${id}#payouts`;
+  if (due <= 0) {
+    return (
+      <Link href={href} className="inline-block rounded-full bg-green-100 px-2.5 py-1 text-xs font-bold text-green-800 hover:underline">
+        ✓ Paid {kwacha(paid)}
+      </Link>
+    );
+  }
+  return (
+    <Link href={href} className="block hover:underline">
+      <span className="inline-block rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">{kwacha(due)} due</span>
+      {paid > 0 && <span className="mt-0.5 block text-xs text-zinc-500">{kwacha(paid)} paid</span>}
+      <span className="mt-0.5 block text-xs font-semibold text-brand-600">Record payout →</span>
+    </Link>
   );
 }
