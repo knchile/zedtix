@@ -26,7 +26,8 @@ export function normalisePhone(raw: string): string | null {
   let n = d;
   if (n.startsWith("260")) n = n.slice(3);
   else if (n.startsWith("0")) n = n.slice(1);
-  if (!/^(9[5-7]|7[5-7])\d{7}$/.test(n)) return null;
+  // Airtel 097/077/057, MTN 096/076/056, Zamtel 095/075/055.
+  if (!/^[579][5-7]\d{7}$/.test(n)) return null;
   return `260${n}`;
 }
 
