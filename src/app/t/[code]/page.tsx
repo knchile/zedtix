@@ -16,11 +16,13 @@ type T = {
   starts_at: string;
   organiser_id: string;
   buyer_name: string;
+  upgraded_at: string | null;
 };
 
 async function load(code: string) {
   return (await q<T>`
-    SELECT k.id, k.code, k.checked_in_at, t.name AS type, e.title, e.starts_at, e.organiser_id, o.buyer_name
+    SELECT k.id, k.code, k.checked_in_at, t.name AS type, e.title, e.starts_at, e.organiser_id, o.buyer_name,
+      (SELECT max(u.applied_at) FROM upgrade_items u WHERE u.ticket_id = k.id) AS upgraded_at
     FROM tickets k
     JOIN ticket_types t ON t.id = k.ticket_type_id
     JOIN events e ON e.id = k.event_id
@@ -57,13 +59,24 @@ export default async function TicketCheck({ params }: { params: Promise<{ code: 
   }
 
   const used = !!t.checked_in_at;
+  // Admitted at the gate first, then upgraded (e.g. to VIP): valid for the new area, not a re-use.
+  const upgradedInside = used && !!t.upgraded_at && new Date(t.upgraded_at) > new Date(t.checked_in_at!);
   return (
     <div className="mx-auto max-w-md px-4 py-10">
+      {upgradedInside ? (
+        <div className="rounded-2xl bg-night-900 p-8 text-center text-white">
+          <p className="text-5xl">⬆</p>
+          <h1 className="mt-3 text-2xl font-black">Upgraded to {t.type} after entry</h1>
+          <p className="mt-2 text-white/90">Already admitted at the gate. Let them into the {t.type} area.</p>
+          <p className="mt-2 text-sm text-white/70">Entered {eventDate(t.checked_in_at!)} · Upgraded {eventDate(t.upgraded_at!)}</p>
+        </div>
+      ) : (
       <div className={`rounded-2xl p-8 text-center text-white ${used ? "bg-amber-500" : "bg-green-600"}`}>
         <p className="text-5xl">{used ? "!" : "✓"}</p>
         <h1 className="mt-3 text-2xl font-black">{used ? "Already checked in" : "Valid ticket"}</h1>
         {used && <p className="mt-1 text-white/90">Used {eventDate(t.checked_in_at!)}</p>}
       </div>
+      )}
       <div className="card mt-5 space-y-1 p-5">
         <p className="font-mono text-lg font-bold tracking-[0.2em]">{t.code}</p>
         <p className="font-bold">{t.type}</p>

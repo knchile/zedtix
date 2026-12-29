@@ -5,6 +5,7 @@ import { q } from "@/lib/db";
 export type ScanResult =
   | { result: "admitted"; code: string; type: string; name: string; admitted: number; sold: number }
   | { result: "used"; code: string; type: string; name: string; at: string; admitted: number; sold: number }
+  | { result: "upgraded"; code: string; type: string; name: string; at: string; upgradedAt: string; admitted: number; sold: number }
   | { result: "wrong_event"; code: string; event: string }
   | { result: "invalid"; code: string }
   | { result: "error"; message: string };
@@ -54,6 +55,12 @@ export async function POST(req: Request) {
   if (admittedNow[0]) {
     return NextResponse.json({ result: "admitted", code, type: t.type, name: t.name, ...counts } satisfies ScanResult);
   }
-  const [prev] = await q<{ checked_in_at: string }>`SELECT checked_in_at FROM tickets WHERE id = ${t.id}`;
+  const [prev] = await q<{ checked_in_at: string; upgraded_at: string | null }>`
+    SELECT checked_in_at, (SELECT max(applied_at) FROM upgrade_items WHERE ticket_id = ${t.id}) AS upgraded_at
+    FROM tickets WHERE id = ${t.id}`;
+  // Admitted at the gate, then upgraded inside (e.g. to VIP): fine for the new area, not a re-use.
+  if (prev.upgraded_at && new Date(prev.upgraded_at) > new Date(prev.checked_in_at)) {
+    return NextResponse.json({ result: "upgraded", code, type: t.type, name: t.name, at: prev.checked_in_at, upgradedAt: prev.upgraded_at, ...counts } satisfies ScanResult);
+  }
   return NextResponse.json({ result: "used", code, type: t.type, name: t.name, at: prev.checked_in_at, ...counts } satisfies ScanResult);
 }

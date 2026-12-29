@@ -60,7 +60,7 @@ export function Scanner({ eventId, title, initialAdmitted, initialSold }: { even
         const data = (await r.json()) as ScanResult;
         setResult(data);
         if ("admitted" in data) setCounts({ admitted: data.admitted, sold: data.sold });
-        beep(data.result === "admitted");
+        beep(data.result === "admitted" || data.result === "upgraded");
       } catch {
         setResult({ result: "error", message: "No connection. Check your data and scan again." });
         beep(false);
@@ -140,6 +140,7 @@ export function Scanner({ eventId, title, initialAdmitted, initialSold }: { even
   const panel = result && {
     admitted: { bg: "bg-green-600", icon: "✓", head: "Admit" },
     used: { bg: "bg-amber-500", icon: "!", head: "Already used" },
+    upgraded: { bg: "bg-brand-600", icon: "⬆", head: "Upgraded inside" },
     wrong_event: { bg: "bg-flag-red", icon: "✕", head: "Wrong event" },
     invalid: { bg: "bg-flag-red", icon: "✕", head: "Not a valid ticket" },
     error: { bg: "bg-zinc-700", icon: "?", head: "Try again" },
@@ -181,13 +182,16 @@ export function Scanner({ eventId, title, initialAdmitted, initialSold }: { even
           <div role="status" aria-live="assertive" className={`absolute inset-0 flex flex-col items-center justify-center p-6 text-center ${panel.bg}`}>
             <p className="text-7xl font-black leading-none">{panel.icon}</p>
             <p className="mt-3 font-display text-3xl font-extrabold uppercase">{panel.head}</p>
-            {(result.result === "admitted" || result.result === "used") && (
+            {(result.result === "admitted" || result.result === "used" || result.result === "upgraded") && (
               <>
                 <p className="mt-2 text-xl font-bold">{result.type}</p>
                 <p className="text-lg text-white/90">{result.name}</p>
               </>
             )}
             {result.result === "used" && <p className="mt-2 text-lg font-semibold">Checked in at {time(result.at)}</p>}
+            {result.result === "upgraded" && (
+              <p className="mt-2 text-lg font-semibold">Let into the {result.type} area. Entered {time(result.at)}, upgraded {time(result.upgradedAt)}</p>
+            )}
             {result.result === "wrong_event" && <p className="mt-2 text-lg">This ticket is for {result.event}</p>}
             {result.result === "error" && <p className="mt-2 text-lg">{result.message}</p>}
             {"code" in result && result.code && <p className="mt-3 font-mono tracking-[0.2em] text-white/80">{result.code}</p>}
