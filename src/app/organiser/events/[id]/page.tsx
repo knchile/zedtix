@@ -249,6 +249,9 @@ function Payouts({ eventId, isAdmin, earned, paid, deducted, balance, payouts }:
     <section id="payouts" className="card mt-6 scroll-mt-24 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-black">Payouts</h2>
+        <a href={`/organiser/events/${eventId}/report`} className="btn-ghost order-last w-full px-3 py-1.5 text-sm sm:order-none sm:ml-auto sm:w-auto">
+          Download report (PDF)
+        </a>
         {settled ? (
           <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">✓ Paid in full</span>
         ) : paid > 0 ? (
