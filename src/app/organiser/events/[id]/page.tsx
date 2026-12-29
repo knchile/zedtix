@@ -10,7 +10,7 @@ import { canEditEvent } from "@/lib/event-permissions";
 import { addTickets, resendTicketEmail, setPublished } from "../actions";
 import { PosterForm } from "./poster-form";
 import { PAYOUT_FEE_PERCENT, PAYOUT_METHODS, payoutSummary, splitPayout, type Payout } from "@/lib/payouts";
-import { deletePayout, recordPayout } from "@/app/admin/actions";
+import { deletePayout, recordPayout, resendPayoutReceipt } from "@/app/admin/actions";
 
 export const metadata: Metadata = { title: "Event sales", robots: { index: false } };
 
@@ -284,10 +284,19 @@ function Payouts({ eventId, isAdmin, earned, paid, deducted, balance, payouts }:
                 </p>
               </div>
               {isAdmin && (
-                <form action={deletePayout}>
-                  <input type="hidden" name="payoutId" value={p.id} />
-                  <button className="text-xs font-semibold text-red-700 hover:underline">Remove</button>
-                </form>
+                <div className="flex items-center gap-3 text-xs">
+                  <span className={p.receipt_sent_at ? "text-green-700" : "text-amber-700"}>
+                    {p.receipt_sent_at ? "✓ Receipt emailed" : "Receipt not sent"}
+                  </span>
+                  <form action={resendPayoutReceipt}>
+                    <input type="hidden" name="payoutId" value={p.id} />
+                    <button className="font-semibold text-brand-600 hover:underline">{p.receipt_sent_at ? "Resend" : "Send receipt"}</button>
+                  </form>
+                  <form action={deletePayout}>
+                    <input type="hidden" name="payoutId" value={p.id} />
+                    <button className="font-semibold text-red-700 hover:underline">Remove</button>
+                  </form>
+                </div>
               )}
             </li>
           ))}
@@ -320,7 +329,8 @@ function Payouts({ eventId, isAdmin, earned, paid, deducted, balance, payouts }:
             <input className="input" name="reference" maxLength={100} placeholder="Transaction ref" aria-label="Transaction reference" />
           </div>
           <input className="input mt-2" name="note" maxLength={300} placeholder="Note (optional), e.g. cashed out of Lipila, paid to Chanda" aria-label="Note" />
-          <button className="btn-primary mt-3 px-4 py-2 text-sm">Save payout</button>
+          <button className="btn-primary mt-3 px-4 py-2 text-sm">Save payout and email receipt</button>
+          <p className="mt-1 text-xs text-zinc-500">The organiser gets a receipt with the event report attached. Admins get a copy.</p>
         </form>
       )}
     </section>

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { q } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { PAYOUT_METHODS } from "@/lib/payouts";
+import { sendPayoutReceipt } from "@/lib/payout-receipt";
 
 const UUID = /^[0-9a-f-]{36}$/;
 
@@ -76,9 +77,11 @@ export async function recordPayout(form: FormData) {
   // A date picked in the form is a Lusaka calendar day; store it as midday there.
   const paidAt = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T12:00:00+02:00`) : new Date();
   if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > Date.now() + 86_400_000) return;
-  await q`
+  const row = (await q<{ id: string }>`
     INSERT INTO payouts (event_id, amount, deducted, method, reference, note, paid_at, recorded_by)
-    SELECT id, ${amount}, ${deducted}, ${method}, ${reference}, ${note}, ${paidAt.toISOString()}, ${admin.id} FROM events WHERE id = ${eventId}`;
+    SELECT id, ${amount}, ${deducted}, ${method}, ${reference}, ${note}, ${paidAt.toISOString()}, ${admin.id} FROM events WHERE id = ${eventId}
+    RETURNING id`)[0];
+  if (row) await sendPayoutReceipt(row.id);
   refresh();
   revalidatePath(`/organiser/events/${eventId}`);
 }
@@ -90,5 +93,15 @@ export async function deletePayout(form: FormData) {
   if (!UUID.test(id)) return;
   const row = (await q<{ event_id: string }>`DELETE FROM payouts WHERE id = ${id} RETURNING event_id`)[0];
   refresh();
+  if (row) revalidatePath(`/organiser/events/${row.event_id}`);
+}
+
+/** Email the receipt for a payout again (to the organiser, with a copy to admins). */
+export async function resendPayoutReceipt(form: FormData) {
+  await requireAdmin();
+  const id = String(form.get("payoutId"));
+  if (!UUID.test(id)) return;
+  await sendPayoutReceipt(id);
+  const row = (await q<{ event_id: string }>`SELECT event_id FROM payouts WHERE id = ${id}`)[0];
   if (row) revalidatePath(`/organiser/events/${row.event_id}`);
 }

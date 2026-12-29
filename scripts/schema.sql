@@ -149,3 +149,4 @@ CREATE INDEX IF NOT EXISTS payouts_event_idx ON payouts (event_id, paid_at);
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS deducted integer NOT NULL DEFAULT 0;
 ALTER TABLE payouts DROP CONSTRAINT IF EXISTS payouts_deducted_check;
 ALTER TABLE payouts ADD CONSTRAINT payouts_deducted_check CHECK (deducted >= 0);
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS receipt_sent_at timestamptz;

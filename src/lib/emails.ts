@@ -213,3 +213,90 @@ ${link}`;
 
   return { subject, html: layout({ preheader: `${what} · ${s.title}`, body }), text };
 }
+
+export type PayoutReceipt = {
+  receiptNo: string;
+  organiser: string;
+  title: string;
+  startsAt: string;
+  amount: number;
+  deducted: number;
+  method: string;
+  reference: string | null;
+  note: string | null;
+  paidAt: string;
+  earned: number;
+  paidTotal: number;
+  deductedTotal: number;
+  balance: number;
+  eventUrl: string;
+};
+
+/** Receipt for one payout to an organiser. The admin copy carries the same figures with a different heading. */
+export function payoutReceiptEmail(p: PayoutReceipt, audience: "organiser" | "admin") {
+  const first = p.organiser.trim().split(/\s+/)[0] || "there";
+  const day = new Date(p.paidAt).toLocaleDateString("en-GB", { timeZone: "Africa/Lusaka", day: "numeric", month: "long", year: "numeric" });
+  const settled = p.balance <= 0;
+  const row = (k: string, v: string, strong = false) =>
+    `<tr><td style="${FONT}padding:7px 0;border-bottom:1px solid #e4e4e7;color:#52525b;font-size:14px;">${esc(k)}</td><td align="right" style="${FONT}padding:7px 0;border-bottom:1px solid #e4e4e7;font-size:14px;${strong ? "font-weight:bold;color:#0a0d0b;" : "color:#18181b;"}">${esc(v)}</td></tr>`;
+  const thisPayment = [
+    row("Amount sent", kwacha(p.amount), true),
+    ...(p.deducted > 0 ? [row("Processing fees deducted", kwacha(p.deducted))] : []),
+    row("Paid via", p.method),
+    ...(p.reference ? [row("Transaction reference", p.reference)] : []),
+    row("Date", day),
+    ...(p.note ? [row("Note", p.note)] : []),
+  ].join("");
+  const statement = [
+    row("Total ticket money", kwacha(p.earned)),
+    row("Processing fees", p.deductedTotal > 0 ? `- ${kwacha(p.deductedTotal)}` : kwacha(0)),
+    row("Paid out so far", kwacha(p.paidTotal)),
+    row(p.balance < 0 ? "Overpaid" : "Balance due", kwacha(Math.abs(p.balance)), true),
+  ].join("");
+  const table = (rows: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table>`;
+  const status = settled
+    ? `<p style="margin:16px 0 0;display:inline-block;padding:6px 12px;border:2px solid #157a00;border-radius:6px;${FONT}font-size:13px;font-weight:bold;color:#157a00;">PAID IN FULL</p>`
+    : `<p style="margin:16px 0 0;display:inline-block;padding:6px 12px;border:2px solid #ef7d00;border-radius:6px;${FONT}font-size:13px;font-weight:bold;color:#b45309;">${esc(kwacha(p.balance))} STILL DUE</p>`;
+
+  const intro = audience === "organiser"
+    ? `<h1 style="margin:0 0 12px;${FONT}font-size:22px;color:#0a0d0b;">You've been paid, ${esc(first)}!</h1>
+<p style="margin:0;">We've sent you <strong>${esc(kwacha(p.amount))}</strong> for <strong>${esc(p.title)}</strong>. Your receipt is below, and the full event report (tickets sold, attendance and payouts) is attached as a PDF.</p>`
+    : `<p style="margin:0 0 6px;${FONT}font-size:12px;font-weight:bold;letter-spacing:.08em;color:#157a00;">ADMIN COPY</p>
+<h1 style="margin:0 0 12px;${FONT}font-size:22px;color:#0a0d0b;">Payout recorded: ${esc(kwacha(p.amount))} to ${esc(p.organiser)}</h1>
+<p style="margin:0;">For <strong>${esc(p.title)}</strong> (${esc(eventDate(p.startsAt))}). The organiser was sent this receipt with the event report attached.</p>`;
+
+  const body = `${intro}
+<p style="margin:22px 0 4px;${FONT}font-size:12px;font-weight:bold;letter-spacing:.08em;color:#71717a;">RECEIPT ${esc(p.receiptNo)}</p>
+${table(thisPayment)}
+<p style="margin:22px 0 4px;${FONT}font-size:12px;font-weight:bold;letter-spacing:.08em;color:#71717a;">EVENT STATEMENT</p>
+${table(statement)}
+${status}
+${button(p.eventUrl, audience === "organiser" ? "View your event dashboard" : "Open event")}
+<p style="margin:12px 0 0;font-size:13px;color:#71717a;">${audience === "organiser" ? "If anything here doesn't match what you received, reply to this email or WhatsApp us and we'll sort it out." : "Recorded in the ZedTix admin. To correct a mistake, remove the payout on the event page and record it again."}</p>`;
+
+  const lines = [
+    audience === "organiser" ? `Hi ${first},\n\nWe've sent you ${kwacha(p.amount)} for ${p.title}.` : `ADMIN COPY: payout of ${kwacha(p.amount)} to ${p.organiser} for ${p.title}.`,
+    "",
+    `Receipt ${p.receiptNo}`,
+    `Amount sent: ${kwacha(p.amount)}`,
+    ...(p.deducted > 0 ? [`Processing fees deducted: ${kwacha(p.deducted)}`] : []),
+    `Paid via: ${p.method}`,
+    ...(p.reference ? [`Transaction reference: ${p.reference}`] : []),
+    `Date: ${day}`,
+    "",
+    `Total ticket money: ${kwacha(p.earned)}`,
+    `Processing fees: ${kwacha(p.deductedTotal)}`,
+    `Paid out so far: ${kwacha(p.paidTotal)}`,
+    `${p.balance < 0 ? "Overpaid" : "Balance due"}: ${kwacha(Math.abs(p.balance))}`,
+    "",
+    `Event dashboard: ${p.eventUrl}`,
+    "The event report is attached as a PDF.",
+  ];
+  return {
+    subject: audience === "organiser"
+      ? `Payout receipt: ${kwacha(p.amount)} for ${p.title}`
+      : `[ZedTix payout] ${kwacha(p.amount)} to ${p.organiser} · ${p.title}`,
+    html: layout({ preheader: `${kwacha(p.amount)} sent via ${p.method}${settled ? ". Paid in full." : `. ${kwacha(p.balance)} still due.`}`, body }),
+    text: lines.join("\n"),
+  };
+}
